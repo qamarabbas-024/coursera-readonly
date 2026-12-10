@@ -14,6 +14,12 @@ ITEM_LINK_SELECTOR = (
     "a[href*='/team/'], a[href*='/peer/'], "
     "a[href*='/programming/'], a[href*='/discussions/']"
 )
+MODULE_CONTENT_WAIT_SELECTOR = (
+    "a[href*='/lecture/'], a[href*='/supplement/'], "
+    "a[href*='/ungradedWidget/'], a[href*='/ungraded-widget/'], "
+    "a[href*='/ungradedLti/'], a[href*='/coach/'], "
+    "a[href*='/dialogue/'], a[href*='/roleplay/'], a[href*='/role-play/']"
+)
 COURSE_LINK_SELECTOR = "a[href*='/learn/']"
 MY_LEARNING_MAIN_COURSE_LINK_SELECTOR = "main a[href*='/learn/'], [role='main'] a[href*='/learn/']"
 MODULE_WEEK_LINK_SELECTOR = "a[href*='/home/module/'], a[href*='/home/week/']"

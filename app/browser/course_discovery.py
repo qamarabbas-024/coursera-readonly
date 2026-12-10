@@ -19,6 +19,7 @@ from app.browser.selectors import (
     GO_TO_COURSE_BUTTON_SELECTOR,
     LECTURE_LINK_SELECTOR,
     MODAL_ENROLL_CONFIRM_SELECTOR,
+    MODULE_CONTENT_WAIT_SELECTOR,
     MODULE_WEEK_LINK_SELECTOR,
     MY_LEARNING_MAIN_COURSE_LINK_SELECTOR,
     PAGE_HEADING_SELECTOR,
@@ -866,7 +867,7 @@ def discover_course_modules(page: Page, course_url: str) -> list[DiscoveredModul
     if cur_url and "/home/" not in cur_url and "/learn/" in cur_url:
         return []
     item_wait_selector = (
-        ITEM_LINK_SELECTOR if hasattr(page, "evaluate") else LECTURE_LINK_SELECTOR
+        MODULE_CONTENT_WAIT_SELECTOR if hasattr(page, "evaluate") else LECTURE_LINK_SELECTOR
     )
     try:
         page.locator(item_wait_selector).first.wait_for(state="attached", timeout=20000)
@@ -1013,7 +1014,7 @@ def discover_course_modules(page: Page, course_url: str) -> list[DiscoveredModul
                                             h1: h1 ? (h1.innerText || '').trim() : '',
                                         };
                                     }""",
-                                    ITEM_LINK_SELECTOR,
+                                    MODULE_CONTENT_WAIT_SELECTOR,
                                 )
                                 if isinstance(raw_sig, dict):
                                     prev_sig = {
@@ -1041,7 +1042,7 @@ def discover_course_modules(page: Page, course_url: str) -> list[DiscoveredModul
                             }""",
                             arg={
                                 "path": target_path,
-                                "itemSel": ITEM_LINK_SELECTOR,
+                                "itemSel": MODULE_CONTENT_WAIT_SELECTOR,
                                 "prevHref": prev_sig["href"],
                                 "prevH1": prev_sig["h1"],
                             },
