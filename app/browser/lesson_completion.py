@@ -147,18 +147,20 @@ class LessonCompletionMixin:
                 page.evaluate(
                     """() => {
                         const main = document.querySelector('main, [role="main"]') || document.body;
-                        const txt = (main?.innerText || '').toLowerCase();
-                        if (
+                        if (!main) return false;
+                        // A genuinely locked item never shows an active video or Mark-as-completed button.
+                        if (main.querySelector('video, [data-testid="mark-complete"]')) {
+                            return false;
+                        }
+                        const txt = (main.innerText || '').toLowerCase();
+                        return (
                             txt.includes('this item is locked') ||
                             txt.includes('locked until') ||
                             txt.includes('unlock this item') ||
                             txt.includes('unlocks on') ||
                             txt.includes('upgrade to unlock') ||
                             txt.includes('complete the previous')
-                        ) {
-                            return true;
-                        }
-                        return Boolean(document.querySelector('[data-testid*="lock" i]'));
+                        );
                     }"""
                 )
             )
@@ -887,8 +889,16 @@ class LessonCompletionMixin:
             if btn.count() == 0:
                 btn = page.locator(READING_MARK_COMPLETE_SELECTOR).first
             if btn.count() > 0 and btn.is_visible():
+                self._dismiss_blocking_modal(page)
                 btn.scroll_into_view_if_needed()
-                btn.click(timeout=5000)
+                try:
+                    btn.click(timeout=5000)
+                except Exception:
+                    self._dismiss_blocking_modal(page)
+                    try:
+                        btn.click(force=True, timeout=3000)
+                    except Exception:
+                        btn.evaluate("el => el.click()")
                 confirmed = False
                 for _ in range(10):
                     if self._is_outline_item_completed(page, lesson_url) or already_done.count() > 0:
@@ -948,8 +958,16 @@ class LessonCompletionMixin:
             except PlaywrightTimeoutError:
                 pass
             if btn.count() > 0 and btn.is_visible():
+                self._dismiss_blocking_modal(page)
                 btn.scroll_into_view_if_needed()
-                btn.click(timeout=5000)
+                try:
+                    btn.click(timeout=5000)
+                except Exception:
+                    self._dismiss_blocking_modal(page)
+                    try:
+                        btn.click(force=True, timeout=3000)
+                    except Exception:
+                        btn.evaluate("el => el.click()")
                 confirmed = False
                 for _ in range(10):
                     if self._is_outline_item_completed(page, lesson_url) or already_done.count() > 0:
@@ -972,6 +990,8 @@ class LessonCompletionMixin:
             if already_done.count() > 0:
                 self._emit(f"Already completed reading/dialogue: {title}")
                 return True
+            if item_type in ("ungradedwidget", "ungraded-widget") and hasattr(self, "_locked_item_urls"):
+                self._locked_item_urls.add(lesson_url)
             self._emit(f"Visited reading/dialogue without complete button: {title}")
             return False
         except Exception as exc:
@@ -1184,6 +1204,11 @@ class LessonCompletionMixin:
             last_result = res
             if res <= 0:
                 return res
+            if getattr(self, "_last_recheck_completed", 1) == 0:
+                self._emit(
+                    f"Course '{course.title}' made no further progress ({res} uncompletable/locked item(s) left); moving on cleanly."
+                )
+                return res
             if prev_incomplete is not None and res >= prev_incomplete:
                 self._emit(
                     f"Course '{course.title}' still has {res} uncompletable/locked item(s) "
@@ -1257,6 +1282,7 @@ class LessonCompletionMixin:
                     else:
                         still_incomplete += 1
 
+        self._last_recheck_completed = completed_on_recheck
         self.current_lesson = "Idle"
         self._emit(
             f"Re-check finished for {course.title}: retried {retried_count} incomplete item(s), "
