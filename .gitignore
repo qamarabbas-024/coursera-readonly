@@ -1,0 +1,38 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local browser profiles may contain authenticated session data
+browser_profile/
+chrome_debug_profile/
+
+# Downloaded media and runtime data
+staging_downloads/
+Library/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.log
+
+# Local secrets and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Local USB export bundle, offline wheelhouse, and generated reports
+start readonly/
+wheels/
+reports/
+
+# Local personal-data backups
+backups/
