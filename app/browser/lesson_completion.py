@@ -844,6 +844,74 @@ class LessonCompletionMixin:
 
         return False
 
+    def _complete_ungraded_widget_iframe(
+        self, page: Page, lesson_url: str, title: str
+    ) -> bool:
+        """Wait for an embedded ungradedWidget iframe (e.g. Articulate Rise) and scroll it to completion."""
+        if not hasattr(page, "frames"):
+            return False
+        deadline = time.monotonic() + 14.0
+        target_frame: Any = None
+        while time.monotonic() < deadline and not self._stop_event.is_set():
+            if self._is_outline_item_completed(page, lesson_url):
+                self._emit(f"Already completed ungraded widget: {title}")
+                return True
+            for frame in self._iter_frames(page):
+                if frame is page or frame is getattr(page, "main_frame", None):
+                    continue
+                try:
+                    ready = frame.evaluate(
+                        """() => {
+                            const txt = (document.body?.innerText || '').trim().toLowerCase();
+                            return txt.length > 20 && !txt.includes('your content is loading');
+                        }"""
+                    )
+                    if ready:
+                        target_frame = frame
+                        break
+                except Exception:
+                    continue
+            if target_frame is not None:
+                break
+            page.wait_for_timeout(500)
+
+        if target_frame is None:
+            return False
+
+        for step in (0.25, 0.5, 0.75, 1.0):
+            if self._stop_event.is_set():
+                return False
+            try:
+                target_frame.evaluate(
+                    """(frac) => {
+                        const scrollEl = (el) => {
+                            if (el && el.scrollHeight > el.clientHeight + 20) {
+                                el.scrollTop = Math.floor(el.scrollHeight * frac);
+                            }
+                        };
+                        window.scrollTo(0, Math.floor(document.body.scrollHeight * frac));
+                        scrollEl(document.documentElement);
+                        scrollEl(document.body);
+                        for (const el of document.querySelectorAll('div, main, section, article')) {
+                            scrollEl(el);
+                        }
+                    }""",
+                    step,
+                )
+            except Exception:
+                break
+            page.wait_for_timeout(450)
+            if self._is_outline_item_completed(page, lesson_url):
+                self._emit(f"Marked ungraded widget complete: {title}")
+                return True
+
+        for _ in range(8):
+            if self._is_outline_item_completed(page, lesson_url):
+                self._emit(f"Marked ungraded widget complete: {title}")
+                return True
+            page.wait_for_timeout(400)
+        return False
+
     def _complete_reading_or_dialogue(
         self, page: Page, lesson_url: str, title: str
     ) -> bool:
@@ -866,6 +934,9 @@ class LessonCompletionMixin:
                 if self._complete_coach_dialogue(page, lesson_url, title):
                     return True
 
+            if item_type in ("ungradedwidget", "ungraded-widget"):
+                if self._complete_ungraded_widget_iframe(page, lesson_url, title):
+                    return True
             if self._is_item_locked(page, lesson_url):
                 self._emit(f"Skipped locked item (requires prior manual submission): {title}")
                 return False
