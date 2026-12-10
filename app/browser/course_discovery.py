@@ -268,12 +268,15 @@ def _extract_portal_prefix(url: str) -> str:
 
 
 def _build_course_home_url(href_or_url: str, fallback_prefix: str = "") -> str | None:
-    """Return canonical Coursera course welcome URL while preserving any portal prefix."""
+    """Return canonical Coursera course classroom welcome URL.
+
+    Coursera course classrooms (/learn/<slug>/home/welcome and /home/module/N) live at
+    the root /learn/<slug> path; prepending /organizations/<org> produces a 404 'Sorry' page.
+    """
     slug = _extract_course_slug(href_or_url)
     if not slug:
         return None
-    prefix = _extract_portal_prefix(href_or_url) or fallback_prefix
-    return f"https://www.coursera.org{prefix}/learn/{slug}/home/welcome"
+    return f"https://www.coursera.org/learn/{slug}/home/welcome"
 
 
 def _extract_course_slug(url: str) -> str | None:
@@ -391,7 +394,7 @@ def _collect_my_learning_completed_slugs(page: Page) -> set[str]:
     if not hasattr(page, "evaluate"):
         return set()
     js = r"""() => {
-        const doneRe = /\b100%\s*complete\b|\bview certificate\b|\bcourse completed\b/i;
+        const doneRe = /\b100%\s*complete\b|\bview certificate\b|\bcourse completed\b|[•·|]\s*complete\b/i;
         const slugOf = (href) => {
             const m = /\/learn\/([^/?#]+)/i.exec(href || '');
             return m ? m[1].toLowerCase() : '';
@@ -850,7 +853,11 @@ def discover_course_modules(page: Page, course_url: str) -> list[DiscoveredModul
     canonical_course_url = _coursera_url(course_url)
     if not canonical_course_url:
         raise ValueError("Course URL must be an HTTPS Coursera course URL.")
-    base_learn = canonical_course_url.split("/home/")[0]
+    extracted_slug = _extract_course_slug(canonical_course_url)
+    if extracted_slug and "/organizations/" in canonical_course_url.lower():
+        base_learn = f"https://www.coursera.org/learn/{extracted_slug}"
+    else:
+        base_learn = canonical_course_url.split("/home/")[0]
     course_path = urlsplit(base_learn).path
     mod1_url = f"{base_learn}/home/module/1"
     page.goto(mod1_url, wait_until="domcontentloaded", timeout=60000)
