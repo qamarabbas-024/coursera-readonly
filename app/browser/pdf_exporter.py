@@ -207,7 +207,8 @@ def export_lesson_to_pdf(
         return pdf_path, []
 
     target_clean = lesson_url.split("?")[0].rstrip("/")
-    if (page.url or "").split("?")[0].rstrip("/") != target_clean:
+    already_on_page = (page.url or "").split("?")[0].rstrip("/") == target_clean
+    if not already_on_page:
         page.goto(lesson_url, wait_until="domcontentloaded", timeout=45000)
 
     item_type = item_type_from_href(lesson_url)
@@ -218,13 +219,14 @@ def export_lesson_to_pdf(
         widget_frame = _wait_for_widget_frame(page, timeout_seconds=18.0)
         if widget_frame is not None:
             _scroll_frame_to_load_and_complete(widget_frame)
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(200)
             payload = _extract_frame_html(widget_frame, reading_mode=False)
     else:
-        try:
-            page.wait_for_timeout(1500)
-        except Exception:
-            pass
+        if not already_on_page:
+            try:
+                page.wait_for_timeout(1200)
+            except Exception:
+                pass
         payload = _extract_frame_html(page.main_frame, reading_mode=True)
 
     if not payload or int(payload.get("textLen") or 0) < 20:
@@ -261,7 +263,7 @@ def export_lesson_to_pdf(
                 new Promise(r => setTimeout(r, 7000))
             ])"""
         )
-        tab.wait_for_timeout(400)
+        tab.wait_for_timeout(150)
         cdp = ctx.new_cdp_session(tab)
         res = cdp.send(
             "Page.printToPDF",

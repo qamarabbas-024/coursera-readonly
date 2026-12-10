@@ -310,7 +310,7 @@ class OfficialDownloadMixin:
 
         try:
             page.locator(LECTURE_VIDEO_LINK_WAIT_SELECTOR).first.wait_for(
-                state="visible", timeout=10000
+                state="visible", timeout=5000
             )
         except PlaywrightTimeoutError:
             pass
@@ -527,7 +527,7 @@ class OfficialDownloadMixin:
                 [],
                 "Coursera's download action returned an empty or missing video file.",
             )
-        video_probe = self._probe_video(pending.video_path, full_decode=True)
+        video_probe = self._probe_video(pending.video_path, full_decode=False)
         if not video_probe.is_valid:
             error = video_probe.error or "video integrity verification failed"
             if "not found on PATH" in error:
