@@ -19,6 +19,7 @@ from app.browser.lesson_classifier import (
     is_graded_or_quiz,
     item_type_from_href,
 )
+from app.browser.pdf_exporter import export_lesson_to_pdf
 from app.browser.selectors import (
     BLOCKING_MODAL_SELECTOR,
     COACH_CONFIRM_END_BUTTON_SELECTOR,
@@ -45,6 +46,7 @@ from app.browser.selectors import (
     VIDEO_SKIP_CONTINUE_CONTAINER_SELECTOR,
     lesson_outline_link_selector,
 )
+from app.organizer import sanitize_filename
 
 _MUTE_MEDIA_SCRIPT = """() => {
     const mute = (element) => {
@@ -1122,6 +1124,28 @@ class LessonCompletionMixin:
             else:
                 self._record_failed_item(course, mod_name, lesson)
                 self._bump_course_progress("reading", False)
+            if (
+                self._download_videos
+                and hasattr(page, "context")
+                and item_type_from_href(lesson.url) in ("ungradedwidget", "ungraded-widget", "supplement")
+            ):
+                try:
+                    spec_title = str(getattr(course, "specialization_title", "") or "").strip()
+                    course_dir = sanitize_filename(course.title)
+                    mod_dir = sanitize_filename(mod_name or "Module 1")
+                    dest_dir = (
+                        self.library_root / sanitize_filename(spec_title) / course_dir / mod_dir
+                        if spec_title
+                        else self.library_root / course_dir / mod_dir
+                    )
+                    pdf_path, attachments = export_lesson_to_pdf(
+                        page, lesson.url, lesson.title, dest_dir
+                    )
+                    if pdf_path is not None:
+                        att_txt = f" (+{len(attachments)} attachment)" if attachments else ""
+                        self._emit(f"Saved PDF: {pdf_path.name}{att_txt}")
+                except Exception:
+                    pass
             return
 
         self.non_video_skipped_count += 1
