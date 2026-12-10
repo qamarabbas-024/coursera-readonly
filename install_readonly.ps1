@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     One-command Windows installer and updater for Coursera Auto-Complete Only (Readonly Mode).
     Installs to C:\Coursera (overwriting app code if present, preserving local user DB/account),
@@ -246,4 +246,3 @@ function Install-CourseraReadonly {
 if ($env:CSM_IMPORT_ONLY -ne "1") {
     Install-CourseraReadonly
 }
-
