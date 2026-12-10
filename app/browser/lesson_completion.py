@@ -799,33 +799,37 @@ class LessonCompletionMixin:
             except PlaywrightTimeoutError:
                 pass
 
-        join_btn = target_frame.locator(COACH_JOIN_BUTTON_SELECTOR).first
+        join_frame = self._find_frame_with_selector(page, COACH_JOIN_BUTTON_SELECTOR)
+        join_btn = join_frame.locator(COACH_JOIN_BUTTON_SELECTOR).first
         if join_btn.count() > 0:
             join_btn.click(timeout=5000)
             try:
-                target_frame.locator(COACH_END_DIALOGUE_BUTTON_SELECTOR).first.wait_for(
+                join_frame.locator(COACH_END_DIALOGUE_BUTTON_SELECTOR).first.wait_for(
                     state="visible", timeout=15000
                 )
             except PlaywrightTimeoutError:
                 pass
 
-        end_btn = target_frame.locator(COACH_END_DIALOGUE_BUTTON_SELECTOR).first
+        end_frame = self._find_frame_with_selector(page, COACH_END_DIALOGUE_BUTTON_SELECTOR)
+        end_btn = end_frame.locator(COACH_END_DIALOGUE_BUTTON_SELECTOR).first
         if end_btn.count() > 0:
             end_btn.click(timeout=5000)
             try:
-                target_frame.locator(COACH_CONFIRM_END_BUTTON_SELECTOR).first.wait_for(
-                    state="visible", timeout=10000
-                )
+                self._find_frame_with_selector(page, COACH_CONFIRM_END_BUTTON_SELECTOR).locator(
+                    COACH_CONFIRM_END_BUTTON_SELECTOR
+                ).first.wait_for(state="visible", timeout=10000)
             except PlaywrightTimeoutError:
                 pass
 
-        confirm_btn = target_frame.locator(COACH_CONFIRM_END_BUTTON_SELECTOR).first
+        confirm_frame = self._find_frame_with_selector(page, COACH_CONFIRM_END_BUTTON_SELECTOR)
+        confirm_btn = confirm_frame.locator(COACH_CONFIRM_END_BUTTON_SELECTOR).first
         if confirm_btn.count() > 0:
             confirm_btn.click(timeout=5000)
             confirmed = False
             for _ in range(12):
+                try_again_frame = self._find_frame_with_selector(page, COACH_TRY_AGAIN_BUTTON_SELECTOR)
                 if self._is_outline_item_completed(page, lesson_url) or (
-                    target_frame.locator(COACH_TRY_AGAIN_BUTTON_SELECTOR).count() > 0
+                    try_again_frame.locator(COACH_TRY_AGAIN_BUTTON_SELECTOR).count() > 0
                 ):
                     confirmed = True
                     break
