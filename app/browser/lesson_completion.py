@@ -858,7 +858,7 @@ class LessonCompletionMixin:
             if self._is_outline_item_completed(page, lesson_url):
                 self._emit(f"Already completed ungraded widget: {title}")
                 return True
-            for frame in self._iter_frames(page):
+            for frame in list(getattr(page, "frames", []) or []):
                 if frame is page or frame is getattr(page, "main_frame", None):
                     continue
                 try:
@@ -880,7 +880,7 @@ class LessonCompletionMixin:
         if target_frame is None:
             return False
 
-        for step in (0.25, 0.5, 0.75, 1.0):
+        for step in (0.35, 0.7, 1.0):
             if self._stop_event.is_set():
                 return False
             try:
@@ -902,16 +902,16 @@ class LessonCompletionMixin:
                 )
             except Exception:
                 break
-            page.wait_for_timeout(450)
+            page.wait_for_timeout(200)
             if self._is_outline_item_completed(page, lesson_url):
                 self._emit(f"Marked ungraded widget complete: {title}")
                 return True
 
-        for _ in range(8):
+        for _ in range(5):
             if self._is_outline_item_completed(page, lesson_url):
                 self._emit(f"Marked ungraded widget complete: {title}")
                 return True
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(250)
         return False
 
     def _complete_reading_or_dialogue(
@@ -945,7 +945,7 @@ class LessonCompletionMixin:
 
             try:
                 page.locator(READING_WAIT_SELECTOR).first.wait_for(
-                    state="attached", timeout=12000
+                    state="attached", timeout=5000
                 )
             except PlaywrightTimeoutError:
                 pass

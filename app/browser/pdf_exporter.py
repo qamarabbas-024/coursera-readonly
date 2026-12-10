@@ -91,13 +91,13 @@ def _scroll_frame_to_load_and_complete(frame: Any) -> None:
                     document.body,
                     ...document.querySelectorAll('div, main, section, article'),
                 ];
-                for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+                for (const frac of [0.35, 0.7, 1.0]) {
                     for (const el of els) {
                         if (el && el.scrollHeight > el.clientHeight + 20) {
                             el.scrollTop = Math.floor(el.scrollHeight * frac);
                         }
                     }
-                    await new Promise(r => setTimeout(r, 250));
+                    await new Promise(r => setTimeout(r, 120));
                 }
             }"""
         )
@@ -260,10 +260,10 @@ def export_lesson_to_pdf(
                 Promise.all([...document.images].map(
                     i => i.complete ? null : new Promise(r => { i.onload = r; i.onerror = r; })
                 )),
-                new Promise(r => setTimeout(r, 7000))
+                new Promise(r => setTimeout(r, 3500))
             ])"""
         )
-        tab.wait_for_timeout(150)
+        tab.wait_for_timeout(100)
         cdp = ctx.new_cdp_session(tab)
         res = cdp.send(
             "Page.printToPDF",
