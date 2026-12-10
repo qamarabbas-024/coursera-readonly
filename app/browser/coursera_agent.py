@@ -805,7 +805,7 @@ class CourseraAutonomousAgent(
                     if not lesson.is_video:
                         self._process_non_video_lesson_in_run(page, course, mod_name, lesson)
                         continue
-                    if lesson.is_completed:
+                    if lesson.is_completed and not self._download_videos:
                         self._completion_succeeded_urls.add(lesson.url)
                         self._clear_failed_item(lesson.url, reset_streak=False)
                         self._emit(f"Already green-checked, skipping video: {lesson.title}")

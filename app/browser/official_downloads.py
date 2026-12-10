@@ -28,7 +28,7 @@ from app.browser.selectors import (
 from app.database import sanitize_filename
 from app.ffprobe_checker import VideoProbeResult
 
-MAX_PENDING_OFFICIAL_DOWNLOADS = 10
+MAX_PENDING_OFFICIAL_DOWNLOADS = 4
 
 _QUALITY_HEIGHTS = {
     "2160p": 2160,
