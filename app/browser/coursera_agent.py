@@ -466,6 +466,7 @@ class CourseraAutonomousAgent(
                         for c in enrolled_courses
                         if getattr(c, "is_completed", False)
                     }
+                    completed_slugs.update(self._precache_completed_tab_courses(page))
                     try:
                         spec_urls = discover_my_learning_specializations(page)
                     except Exception:
@@ -690,13 +691,14 @@ class CourseraAutonomousAgent(
                         and is_completable_non_video(lsn.content_type, lsn.title, lsn.url)
                     )
                 )
+                force_live_verify = not self._download_videos and (incomplete_videos + incomplete_readings) > 0 and hasattr(page, "locator")
                 needs_recheck = (
                     self._auto_complete_videos
                     and not self._stop_event.is_set()
-                    and (any(u in self._completion_failed_urls for u in unique_lessons) or unconfirmed_completable)
+                    and (any(u in self._completion_failed_urls for u in unique_lessons) or unconfirmed_completable or force_live_verify)
                 )
                 if needs_recheck:
-                    res = self._ensure_course_fully_completed(course)
+                    res = self._ensure_course_fully_completed(course, ignore_in_memory_cache=force_live_verify)
                     if isinstance(res, int):
                         recheck_incomplete = res
 

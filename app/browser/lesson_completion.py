@@ -485,6 +485,27 @@ class LessonCompletionMixin:
 
             video_frame.evaluate(
                 """() => {
+                    try {
+                        window.localStorage.setItem('videoResolution', '240p');
+                        window.localStorage.setItem('videoPlayerResolution', '240p');
+                    } catch (_) {}
+                    try {
+                        if (window.videojs && window.videojs.players) {
+                            for (const p of Object.values(window.videojs.players)) {
+                                if (p && typeof p.qualityLevels === 'function') {
+                                    const ql = p.qualityLevels();
+                                    let minIdx = -1, minH = 99999;
+                                    for (let i = 0; i < ql.length; i++) {
+                                        const h = ql[i].height || ql[i].bitrate || 99999;
+                                        if (h < minH) { minH = h; minIdx = i; }
+                                    }
+                                    if (minIdx >= 0) {
+                                        for (let i = 0; i < ql.length; i++) ql[i].enabled = (i === minIdx);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_) {}
                     const v = document.querySelector('video');
                     if (v) {
                         v.muted = true;
@@ -496,7 +517,14 @@ class LessonCompletionMixin:
                         }
                         v.play().catch(() => {});
                         if (v.duration && isFinite(v.duration) && v.duration > 1.5) {
+                            if (v.duration > 6.0) {
+                                v.currentTime = 1.0;
+                                v.dispatchEvent(new Event('timeupdate'));
+                                v.currentTime = Math.floor(v.duration * 0.5);
+                                v.dispatchEvent(new Event('timeupdate'));
+                            }
                             v.currentTime = Math.max(0, v.duration - 1.5);
+                            v.dispatchEvent(new Event('timeupdate'));
                         }
                     }
                 }"""
@@ -543,7 +571,28 @@ class LessonCompletionMixin:
                                 )
                                 : null;
                             const outlineAria = outline ? (outline.getAttribute('aria-label') || '').toLowerCase() : '';
-                            const outlineCompleted = /\\bcompleted\\b/.test(outlineAria);
+                            let outlineCompleted = /\\bcompleted\\b/.test(outlineAria);
+                            if (!outlineCompleted && outline) {
+                                const row = outline.closest('li') || outline.parentElement || outline;
+                                const isGreen = (val) => {
+                                    const m = /rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i.exec(val || '');
+                                    if (!m) return false;
+                                    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+                                    return g >= 90 && g > r + 35 && g > b + 35;
+                                };
+                                for (const svg of row.querySelectorAll('svg')) {
+                                    const st = window.getComputedStyle(svg);
+                                    if (isGreen(st.color) || isGreen(st.fill)) { outlineCompleted = true; break; }
+                                    for (const p of svg.querySelectorAll('path')) {
+                                        const pst = window.getComputedStyle(p);
+                                        const d = p.getAttribute('d') || '';
+                                        if (isGreen(pst.fill) || d.startsWith('M8.938 10.875l-1.25-1.23')) {
+                                            outlineCompleted = true; break;
+                                        }
+                                    }
+                                    if (outlineCompleted) break;
+                                }
+                            }
                             const v = document.querySelector('video');
                             if (!v) {
                                 return { missingVideo: true, outlineCompleted };
@@ -588,7 +637,7 @@ class LessonCompletionMixin:
                     if state.get("nearEnd") or state.get("ended"):
                         saw_near_end = True
                     outline_done = bool(state.get("outlineCompleted"))
-                    if not outline_done and video_frame is not page:
+                    if not outline_done:
                         outline_done = self._is_outline_item_completed(page, lesson_url)
                     if outline_done:
                         completed = True
@@ -596,7 +645,7 @@ class LessonCompletionMixin:
                     if state.get("ended"):
                         if ended_at is None:
                             ended_at = time.monotonic()
-                        elif time.monotonic() - ended_at >= 0.9:
+                        elif time.monotonic() - ended_at >= 1.2:
                             if not replayed_on_end and hasattr(page, "locator"):
                                 replayed_on_end = True
                                 ended_at = None
@@ -605,15 +654,38 @@ class LessonCompletionMixin:
                                         """() => {
                                             const v = document.querySelector('video');
                                             if (v && v.duration && isFinite(v.duration)) {
-                                                v.currentTime = Math.max(0, v.duration - 1.5);
+                                                if (v.duration > 6.0) {
+                                                    v.currentTime = 1.0;
+                                                    v.dispatchEvent(new Event('timeupdate'));
+                                                    v.currentTime = Math.floor(v.duration * 0.5);
+                                                    v.dispatchEvent(new Event('timeupdate'));
+                                                }
+                                                v.currentTime = Math.max(0, v.duration - 2.0);
+                                                v.dispatchEvent(new Event('timeupdate'));
                                                 v.play().catch(() => {});
                                             }
                                         }"""
                                     )
                                 except Exception:
                                     pass
-                            else:
-                                completed = True
+                            elif not hasattr(page, "locator") or time.monotonic() - ended_at >= 3.2:
+                                # On real browsers, verify sidebar turned green (if outline link exists in DOM);
+                                # if outline link exists and is STILL not green, return False so course recheck retries it!
+                                has_outline_link = False
+                                if hasattr(page, "evaluate") and fragment:
+                                    try:
+                                        has_outline_link = bool(
+                                            page.evaluate(
+                                                "(f) => Array.from(document.querySelectorAll('a[href]')).some(a => (a.getAttribute('href') || '').includes(f))",
+                                                fragment,
+                                            )
+                                        )
+                                    except Exception:
+                                        has_outline_link = False
+                                if has_outline_link and not self._is_outline_item_completed(page, lesson_url):
+                                    completed = False
+                                else:
+                                    completed = True
                                 break
                     now_url = getattr(page, "url", "").split("?")[0].rstrip("/")
                     if saw_near_end and (
@@ -1285,7 +1357,11 @@ class LessonCompletionMixin:
             self._emit("Final verification pass completed across all courses.")
 
     def _ensure_course_fully_completed(
-        self, course: DiscoveredCourse, max_passes: int = 3
+        self,
+        course: DiscoveredCourse,
+        max_passes: int = 3,
+        *,
+        ignore_in_memory_cache: bool = False,
     ) -> int:
         """Stay on the current course and recheck until 0 incomplete items remain or no progress is made."""
         prev_incomplete: int | None = None
@@ -1293,7 +1369,10 @@ class LessonCompletionMixin:
         for pass_num in range(1, max_passes + 1):
             if self._stop_event.is_set():
                 return last_result
-            res = self._recheck_course_completion(course)
+            res = self._recheck_course_completion(
+                course,
+                ignore_in_memory_cache=(ignore_in_memory_cache if pass_num == 1 else False),
+            )
             if not isinstance(res, int):
                 return last_result
             last_result = res
@@ -1374,7 +1453,8 @@ class LessonCompletionMixin:
                     retried_count += 1
                     if completed_ok:
                         completed_on_recheck += 1
-                    else:
+                    elif lesson.url not in getattr(self, "_locked_item_urls", set()):
+                        # Do not count items locked behind manual graded quizzes as uncompleted automation work
                         still_incomplete += 1
 
         self._last_recheck_completed = completed_on_recheck

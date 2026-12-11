@@ -431,6 +431,61 @@ class AgentStateMixin:
             return True
         return False
 
+    def _precache_completed_tab_courses(self, page: Any) -> set[str]:
+        """Visit My Learning COMPLETED tab once and persist already-finished courses in SQLite."""
+        from app.browser.course_discovery import collect_completed_tab_courses
+
+        cached_slugs: set[str] = set()
+        for done_course in collect_completed_tab_courses(page):
+            slug = _extract_course_slug(done_course.url)
+            if not slug:
+                continue
+            low = slug.lower()
+            cached_slugs.add(low)
+            if not self._is_course_completed_cached_for_mode(slug):
+                self._record_completed_course_history(done_course, slug)
+        return cached_slugs
+
+    def _fast_cache_if_zero_remaining_readonly(
+        self,
+        course: DiscoveredCourse,
+        slug: str | None,
+        course_key: str,
+        incomplete_videos: int,
+        incomplete_readings: int,
+        videos_total: int,
+        readings_total: int,
+        manual_left: int,
+    ) -> bool:
+        """In Read-Only mode, immediately cache & skip courses whose videos and readings are all green."""
+        if (
+            self._download_videos
+            or incomplete_videos > 0
+            or incomplete_readings > 0
+            or (videos_total == 0 and readings_total == 0)
+            or self._stop_event.is_set()
+        ):
+            return False
+        self._set_course_stats(
+            course.title,
+            "Cached 100%",
+            videos_done=videos_total,
+            videos_total=videos_total,
+            readings_done=readings_total,
+            readings_total=readings_total,
+            manual_left=manual_left,
+            remaining_now=0,
+        )
+        self._emit_course_stats(status="Cached 100%", eta_override="0s")
+        if slug:
+            self._record_completed_course_history(course, slug)
+        if course_key:
+            self._resumed_completed_course_keys.add(course_key)
+        self._emit(
+            f"All videos & readings already green-checked in {course.title}; cached in DB to skip future scans."
+        )
+        return True
+
     def _log_checkpoint_banner(self, prev_ckpt: dict[str, Any] | None) -> None:
         if not prev_ckpt:
             return

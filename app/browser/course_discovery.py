@@ -395,7 +395,7 @@ def _collect_my_learning_completed_slugs(page: Page) -> set[str]:
     if not hasattr(page, "evaluate"):
         return set()
     js = r"""() => {
-        const doneRe = /\b100%\s*complete\b|\bview certificate\b|\bcourse completed\b|[•·|]\s*complete\b/i;
+        const doneRe = /\b100%\s*complete\b|\b(?:view|share|get|download|earned)\s+certificate\b|\bcourse\s+completed\b|\bgrade\s+achieved\b|\breview\s+course\b|[•·|]\s*complete\b|^\s*completed\s*$/im;
         const slugOf = (href) => {
             const m = /\/learn\/([^/?#]+)/i.exec(href || '');
             return m ? m[1].toLowerCase() : '';
@@ -439,6 +439,60 @@ def _collect_my_learning_completed_slugs(page: Page) -> set[str]:
             if slug:
                 completed.add(slug.lower())
     return completed
+
+
+def collect_completed_tab_courses(page: Page) -> list[DiscoveredCourse]:
+    """Read Coursera My Learning COMPLETED tab once so previously finished courses get cached in SQLite."""
+    if not hasattr(page, "evaluate") or not hasattr(page, "goto"):
+        return []
+    cur_url = getattr(page, "url", "") or ""
+    portal_prefix = _extract_portal_prefix(cur_url)
+    try:
+        page.goto(
+            f"https://www.coursera.org{portal_prefix}/my-learning?myLearningTab=COMPLETED",
+            wait_until="domcontentloaded",
+            timeout=30000,
+        )
+        try:
+            page.locator(COURSE_LINK_SELECTOR).first.wait_for(state="attached", timeout=8000)
+        except Exception:
+            return []
+        entries = page.evaluate(
+            r"""() => {
+                const root = document.querySelector('main, [role="main"]') || document.body;
+                const out = [];
+                for (const a of root.querySelectorAll("a[href*='/learn/']")) {
+                    const box = a.closest('section, aside, [data-testid], [aria-label]');
+                    if (box && /recommend|suggested|for you|explore|popular|trending/i.test(
+                        (box.getAttribute('data-testid') || '') + ' ' + (box.getAttribute('aria-label') || '')
+                    )) continue;
+                    out.push([a.getAttribute('href') || '', (a.innerText || '').trim(), a.getAttribute('aria-label') || '']);
+                }
+                return out;
+            }"""
+        )
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    done_courses: list[DiscoveredCourse] = []
+    seen: set[str] = set()
+    for item in entries:
+        if not isinstance(item, (list, tuple)) or len(item) < 3:
+            continue
+        href = str(item[0] or "")
+        text = str(item[1] or item[2] or "").strip()
+        slug = _extract_course_slug(href)
+        if not slug or slug.lower() in seen:
+            continue
+        course_home = _build_course_home_url(href, fallback_prefix=portal_prefix)
+        if not course_home:
+            continue
+        seen.add(slug.lower())
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip() and ln.strip().lower() != "completed"]
+        title = lines[0] if lines else slug
+        done_courses.append(DiscoveredCourse(title=title, url=course_home, is_completed=True))
+    return done_courses
 
 
 def _wait_for_module_icons(page: Page, max_ms: int = 1200) -> None:
