@@ -297,7 +297,7 @@ function Install-CourseraReadonly {
             [System.IO.File]::WriteAllText($markerPath, "1", [System.Text.UTF8Encoding]::new($false))
             $venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
             $licPath = Join-Path $InstallDir "license.lic"
-            if ((Test-Path $venvPy) -and (-not (Test-Path $licPath))) {
+            if ((Test-Path $venvPy) -and ((-not (Test-Path $licPath)) -or $LicenseKey)) {
                 $expPy = if ($keyExpires) { "r'$keyExpires'" } else { "None" }
                 $keyPy = if ($LicenseKey) { "r'$LicenseKey'" } else { "None" }
                 $bindCode = "import sys; sys.path.insert(0, r'$InstallDir\license_kit'); from license_guard import bind_license_to_this_pc; bind_license_to_this_pc(r'$licPath', r'$ClientName', expires_at=$expPy, license_key=$keyPy)"
