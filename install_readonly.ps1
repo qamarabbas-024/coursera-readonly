@@ -45,6 +45,7 @@ function Copy-ReadonlyAppTree {
         "start.bat",
         "start_manual.bat",
         "manage_clients.bat",
+        "PROJECT_MEMORY.md",
         "download_google_it_support.bat",
         "download_google_it_support.py",
         "install.ps1",

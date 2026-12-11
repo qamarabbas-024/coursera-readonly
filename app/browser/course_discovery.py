@@ -469,21 +469,18 @@ def discover_enrolled_courses(page: Page) -> list[DiscoveredCourse]:
         page.goto(
             f"https://www.coursera.org{portal_prefix}/my-learning?myLearningTab=IN_PROGRESS",
             wait_until="domcontentloaded",
-            timeout=60000,
         )
     course_links = page.locator(COURSE_LINK_SELECTOR)
     found_links = False
     try:
-        # Patient wait (45s) prevents prematurely reloading half-hydrated HEC/slow-internet SPAs
-        # while still returning immediately (~1-2s) on fast connections.
-        course_links.first.wait_for(state="attached", timeout=45000)
+        course_links.first.wait_for(state="attached", timeout=20000)
         found_links = True
     except PlaywrightTimeoutError:
         # Blank/stalled IN_PROGRESS view on slow connections: reload once, then fall back to /my-learning.
         if hasattr(page, "reload"):
             try:
-                page.reload(wait_until="domcontentloaded", timeout=60000)
-                course_links.first.wait_for(state="attached", timeout=35000)
+                page.reload(wait_until="domcontentloaded", timeout=45000)
+                course_links.first.wait_for(state="attached", timeout=25000)
                 found_links = True
             except Exception:
                 pass
@@ -495,9 +492,8 @@ def discover_enrolled_courses(page: Page) -> list[DiscoveredCourse]:
                     page.goto(
                         f"https://www.coursera.org{active_prefix}/my-learning",
                         wait_until="domcontentloaded",
-                        timeout=60000,
                     )
-                    course_links.first.wait_for(state="attached", timeout=35000)
+                    course_links.first.wait_for(state="attached", timeout=25000)
                     found_links = True
                 except Exception:
                     pass

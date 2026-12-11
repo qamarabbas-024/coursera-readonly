@@ -144,6 +144,11 @@ class TurboPipelineMixin:
                     if self._stop_event.is_set():
                         break
                     try:
+                        if hasattr(tab, "bring_to_front"):
+                            tab.bring_to_front()
+                    except Exception:
+                        pass
+                    try:
                         tab.wait_for_load_state("domcontentloaded", timeout=20000)
                     except Exception:
                         pass

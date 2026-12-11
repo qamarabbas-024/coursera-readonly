@@ -156,12 +156,8 @@ def enforce_bound_account_on_page(page: Any, base_dir: Path) -> tuple[bool, str]
         return True, f"First login bound permanently to Coursera account: {active_email}"
 
     if not active_email:
-        msg = (
-            f"Could not verify the signed-in Coursera account email.\n\n"
-            f"Make sure you are signed into Coursera with:\n{bound_email}"
-        )
-        _show_error_popup("Coursera Auto-Complete — Account Verification Failed", msg)
-        return False, msg
+        # Avoid blocking valid users when HEC/enterprise portals don't expose email immediately
+        return True, f"Account email check skipped (portal hid email); bound to {bound_email}."
 
     if active_email != bound_email:
         msg = (

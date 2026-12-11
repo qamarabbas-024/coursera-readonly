@@ -335,7 +335,9 @@ class BrowserSessionManager:
             self._context.on("page", self._mute_new_page)
             self._mute_listener_installed = True
         self._mute_new_page(self._page)
-        self._install_tracker_blocker()
+        # Do NOT attach wildcard context.route("**/*") on live sessions: in sync Playwright
+        # Python, wildcard routing pauses every Chromium network request whenever the sync
+        # thread is idle, causing infinite "Loading..." hangs even on fast internet.
 
     def _install_tracker_blocker(self) -> None:
         """Abort known third-party analytics/ad beacons to speed up Coursera SPA loads."""
