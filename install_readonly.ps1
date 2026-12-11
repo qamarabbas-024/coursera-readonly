@@ -204,7 +204,22 @@ function Install-CourseraReadonly {
         } else {
             $uri = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$Branch.zip"
         }
-        Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $zipFile -UseBasicParsing
+        $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
+        $downloaded = $false
+        if ($curlExe) {
+            $curlArgs = @("-fSL", "--retry", "3", "--retry-delay", "2", "-A", "CourseraReadonly-Installer", "-o", $zipFile)
+            if ($GitHubToken) {
+                $curlArgs += @("-H", "Authorization: Bearer $GitHubToken", "-H", "Accept: application/vnd.github+json")
+            }
+            $curlArgs += $uri
+            & $curlExe.Source @curlArgs
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $zipFile) -and ((Get-Item $zipFile).Length -gt 1024)) {
+                $downloaded = $true
+            }
+        }
+        if (-not $downloaded) {
+            Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $zipFile -UseBasicParsing
+        }
 
         Write-Host "[2/4] Installing/overwriting Readonly files into $InstallDir..." -ForegroundColor Yellow
         $extractDir = Join-Path $tempRoot "extracted"
