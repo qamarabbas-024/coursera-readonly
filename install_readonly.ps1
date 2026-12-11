@@ -96,14 +96,16 @@ function Copy-ReadonlyAppTree {
         }
     }
 
-    # Remove any __pycache__ inside app/ and never ship admin keygen.py to clients
+    # Remove any __pycache__ inside app/ and never ship admin scripts to clients
     if (Test-Path $destApp) {
         Get-ChildItem -Path $destApp -Recurse -Directory -Force -Filter "__pycache__" -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
-    $keygenPath = Join-Path $TargetDir "license_kit\keygen.py"
-    if (Test-Path $keygenPath) {
-        Remove-Item -Path $keygenPath -Force -ErrorAction SilentlyContinue
+    foreach ($adminScript in @("license_kit\keygen.py", "license_kit\manage_licenses.py")) {
+        $adminPath = Join-Path $TargetDir $adminScript
+        if (Test-Path $adminPath) {
+            Remove-Item -Path $adminPath -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -164,6 +166,7 @@ function Install-CourseraReadonly {
         [string]$GitHubToken = $env:CSM_GITHUB_TOKEN,
         [switch]$LockedClient,
         [string]$ClientName = $(if ($env:CSM_CLIENT_NAME) { $env:CSM_CLIENT_NAME } else { "Authorized Client" }),
+        [string]$LicenseKey = $env:CSM_KEY,
         [switch]$SkipSetup
     )
 
@@ -172,6 +175,40 @@ function Install-CourseraReadonly {
     }
     if (-not $LockedClient -and $env:CSM_LOCKED_CLIENT -eq "1") {
         $LockedClient = $true
+    }
+
+    # Optional remote GitHub Gist key gate when CSM_KEY is supplied
+    $keyExpires = $null
+    if ($LockedClient -and $LicenseKey) {
+        $normKey = $LicenseKey.Trim().ToUpper()
+        $regUrl = "https://gist.githubusercontent.com/qamarabbas-024/b065cf46fe17ef00d41f0e8246f53804/raw/csm_licenses.json"
+        $regFile = Join-Path ([System.IO.Path]::GetTempPath()) ("csm-reg-" + [Guid]::NewGuid().ToString("N") + ".json")
+        try {
+            $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+            if ($curlCmd) {
+                & $curlCmd.Source -fsSL --retry 3 $regUrl -o $regFile
+            } else {
+                Invoke-WebRequest -Uri $regUrl -OutFile $regFile -UseBasicParsing
+            }
+            $regData = Get-Content -Path $regFile -Raw | ConvertFrom-Json
+        } finally {
+            Remove-Item -Path $regFile -Force -ErrorAction SilentlyContinue
+        }
+        $keyProp = $regData.keys.PSObject.Properties[$normKey]
+        if (-not $keyProp) {
+            throw "Invalid license key '$normKey'. Contact support."
+        }
+        $keyEntry = $keyProp.Value
+        if (-not $keyEntry.active) {
+            throw "License key '$normKey' has been deactivated."
+        }
+        $alreadyInstalled = Test-Path (Join-Path $InstallDir "license.lic")
+        if ((-not $keyEntry.install_open) -and (-not $alreadyInstalled)) {
+            throw "License key '$normKey' has already been used on another PC. Contact support."
+        }
+        if ($keyEntry.client) { $ClientName = [string]$keyEntry.client }
+        if ($keyEntry.expires_at) { $keyExpires = [string]$keyEntry.expires_at }
+        $LicenseKey = $normKey
     }
 
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -260,7 +297,9 @@ function Install-CourseraReadonly {
             $venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
             $licPath = Join-Path $InstallDir "license.lic"
             if ((Test-Path $venvPy) -and (-not (Test-Path $licPath))) {
-                $bindCode = "import sys; sys.path.insert(0, r'$InstallDir\license_kit'); from license_guard import bind_license_to_this_pc; bind_license_to_this_pc(r'$licPath', r'$ClientName')"
+                $expPy = if ($keyExpires) { "r'$keyExpires'" } else { "None" }
+                $keyPy = if ($LicenseKey) { "r'$LicenseKey'" } else { "None" }
+                $bindCode = "import sys; sys.path.insert(0, r'$InstallDir\license_kit'); from license_guard import bind_license_to_this_pc; bind_license_to_this_pc(r'$licPath', r'$ClientName', expires_at=$expPy, license_key=$keyPy)"
                 & $venvPy -c $bindCode
                 if ($LASTEXITCODE -ne 0) {
                     throw "Failed to bind hardware license to this machine."

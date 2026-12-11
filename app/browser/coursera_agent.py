@@ -508,6 +508,18 @@ class CourseraAutonomousAgent(
         courses_cached_skipped = 0
         run_completed_normally = False
         try:
+            base_dir = Path(__file__).resolve().parents[2]
+            if (base_dir / ".locked_client").exists():
+                import sys
+                kit_dir = base_dir / "license_kit"
+                if kit_dir.exists() and str(kit_dir) not in sys.path:
+                    sys.path.insert(0, str(kit_dir))
+                from account_bind import enforce_bound_account_on_page
+                acct_ok, acct_msg = enforce_bound_account_on_page(self.session.open_browser(), base_dir)
+                if acct_msg:
+                    self._emit(acct_msg)
+                if not acct_ok:
+                    return
             if self._keep_awake and self._keep_awake_guard.acquire():
                 self._emit("Keep-awake active: PC sleep prevented during run.")
             self._sync_offline_library_roots()

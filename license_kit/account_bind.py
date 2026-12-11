@@ -1,0 +1,176 @@
+"""Silent first-login Coursera account auto-binding & per-run verification."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+_EMAIL_FIND_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+_JS_FETCH_ACCOUNT_EMAIL = """
+async () => {
+  const endpoints = [
+    '/api/users.v1/me',
+    '/api/accountSettings.v1',
+    '/api/adminUserPermissions.v1?q=my',
+  ];
+  const emailRe = /[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}/;
+  for (const url of endpoints) {
+    try {
+      const r = await fetch(url, { credentials: 'include' });
+      if (!r.ok) continue;
+      const txt = await r.text();
+      if (!txt || txt.length > 200000) continue;
+      const m = txt.match(emailRe);
+      if (m && !m[0].toLowerCase().endsWith('@coursera.org')) {
+        return m[0].toLowerCase();
+      }
+    } catch (_) {}
+  }
+  return '';
+}
+"""
+
+_JS_READ_SETTINGS_EMAIL = """
+() => {
+  const emailRe = /[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}/;
+  const inputs = document.querySelectorAll(
+    'input[type="email"], input[id*="email" i], input[name*="email" i], input[aria-label*="email" i]'
+  );
+  for (const el of inputs) {
+    const val = (el.value || el.getAttribute('value') || '').trim();
+    const m = val.match(emailRe);
+    if (m) return m[0].toLowerCase();
+  }
+  const body = (document.body && document.body.innerText) ? document.body.innerText : '';
+  const idx = body.toLowerCase().indexOf('email address');
+  if (idx !== -1) {
+    const snippet = body.slice(idx, idx + 300);
+    const m = snippet.match(emailRe);
+    if (m) return m[0].toLowerCase();
+  }
+  return '';
+}
+"""
+
+
+def detect_logged_in_coursera_email(page: Any) -> str:
+    """Detect the currently signed-in Coursera account email from the live browser session."""
+    try:
+        current_url = str(getattr(page, "url", "") or "")
+        if "coursera.org" in current_url.lower():
+            found = str(page.evaluate(_JS_FETCH_ACCOUNT_EMAIL) or "").strip().lower()
+            if found and _EMAIL_FIND_RE.fullmatch(found):
+                return found
+    except Exception:
+        pass
+
+    ctx = getattr(page, "context", None)
+    temp_tab = None
+    try:
+        if ctx is not None and callable(getattr(ctx, "new_page", None)):
+            temp_tab = ctx.new_page()
+            target = temp_tab
+        else:
+            target = page
+        target.goto("https://www.coursera.org/account-settings", wait_until="domcontentloaded", timeout=25000)
+        try:
+            target.wait_for_selector(
+                'input[type="email"], input[id*="email" i], input[name*="email" i]',
+                timeout=8000,
+            )
+        except Exception:
+            pass
+        found = str(target.evaluate(_JS_READ_SETTINGS_EMAIL) or "").strip().lower()
+        if found and _EMAIL_FIND_RE.fullmatch(found):
+            return found
+    except Exception:
+        return ""
+    finally:
+        if temp_tab is not None:
+            try:
+                if not temp_tab.is_closed():
+                    temp_tab.close()
+            except Exception:
+                pass
+    return ""
+
+
+def enforce_bound_account_on_page(page: Any, base_dir: Path) -> tuple[bool, str]:
+    """
+    On locked client builds (.locked_client present):
+      - First Coursera login: silently captures logged-in email and permanently locks it to this PC.
+      - Subsequent runs: blocks immediately if a different Coursera account is signed in.
+    No-op on unlocked / developer installations.
+    """
+    if not (base_dir / ".locked_client").exists():
+        return True, ""
+
+    kit_dir = base_dir / "license_kit"
+    if kit_dir.exists() and str(kit_dir) not in sys.path:
+        sys.path.insert(0, str(kit_dir))
+
+    try:
+        from license_guard import (
+            _decode_verified_payload,
+            _show_error_popup,
+            bind_license_to_this_pc,
+            get_bound_email,
+            normalize_email,
+            verify_license_file,
+        )
+    except Exception as exc:
+        return False, f"License security module error: {exc}"
+
+    lic_path = base_dir / "license.lic"
+    ok, lic_msg = verify_license_file(lic_path, check_remote=True)
+    if not ok:
+        _show_error_popup("Coursera Auto-Complete — License Blocked", lic_msg)
+        return False, lic_msg
+
+    active_email = normalize_email(detect_logged_in_coursera_email(page))
+    bound_email = normalize_email(get_bound_email(lic_path))
+
+    # First login on this PC: silently bind the first logged-in Coursera email permanently (no prompt!)
+    if not bound_email:
+        if not active_email:
+            return True, "Account check pending (waiting for Coursera email detection)."
+        payload, _ = _decode_verified_payload(lic_path)
+        try:
+            bind_license_to_this_pc(
+                lic_path,
+                client_name=str((payload or {}).get("client") or "Authorized Client"),
+                expires_at=str(payload["expires_at"]) if (payload and payload.get("expires_at")) else None,
+                bound_email=active_email,
+                license_key=str(payload["license_key"]) if (payload and payload.get("license_key")) else None,
+            )
+        except ValueError as exc:
+            _show_error_popup("Coursera Auto-Complete — Account Locked", str(exc))
+            return False, str(exc)
+        ok_after, msg_after = verify_license_file(lic_path, check_remote=True)
+        if not ok_after:
+            _show_error_popup("Coursera Auto-Complete — License Blocked", msg_after)
+            return False, msg_after
+        return True, f"First login bound permanently to Coursera account: {active_email}"
+
+    if not active_email:
+        msg = (
+            f"Could not verify the signed-in Coursera account email.\n\n"
+            f"Make sure you are signed into Coursera with:\n{bound_email}"
+        )
+        _show_error_popup("Coursera Auto-Complete — Account Verification Failed", msg)
+        return False, msg
+
+    if active_email != bound_email:
+        msg = (
+            "ACCOUNT MISMATCH — ACCESS BLOCKED\n\n"
+            f"This license is permanently locked to:\n  {bound_email}\n\n"
+            f"Currently signed-in Coursera account:\n  {active_email}\n\n"
+            "Sign out and log in with your licensed Coursera account to continue."
+        )
+        _show_error_popup("Coursera Auto-Complete — Wrong Coursera Account", msg)
+        return False, f"Blocked: license locked to {bound_email}, active session is {active_email}."
+
+    return True, f"Account verified: {active_email}"
