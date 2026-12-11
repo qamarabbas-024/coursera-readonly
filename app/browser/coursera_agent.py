@@ -554,6 +554,13 @@ class CourseraAutonomousAgent(
                 course_idx += 1
                 if self._stop_event.is_set():
                     break
+                if (base_dir / ".locked_client").exists():
+                    from account_bind import check_live_session_allowed
+                    live_ok, live_msg = check_live_session_allowed(base_dir)
+                    if not live_ok:
+                        self._emit(f"Session terminated remotely: {live_msg}")
+                        self._stop_event.set()
+                        break
                 slug = _extract_course_slug(course.url)
                 course_key = self._course_checkpoint_key(course)
                 if self._skip_completed_course_if_cached(course, slug, course_key):

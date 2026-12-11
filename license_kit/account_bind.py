@@ -174,3 +174,21 @@ def enforce_bound_account_on_page(page: Any, base_dir: Path) -> tuple[bool, str]
         return False, f"Blocked: license locked to {bound_email}, active session is {active_email}."
 
     return True, f"Account verified: {active_email}"
+
+
+def check_live_session_allowed(base_dir: Path) -> tuple[bool, str]:
+    """Fast mid-run remote kill-switch check against secret GitHub Gist between courses."""
+    if not (base_dir / ".locked_client").exists():
+        return True, ""
+    kit_dir = base_dir / "license_kit"
+    if kit_dir.exists() and str(kit_dir) not in sys.path:
+        sys.path.insert(0, str(kit_dir))
+    try:
+        from license_guard import _show_error_popup, verify_license_file
+    except Exception:
+        return True, ""
+    ok, msg = verify_license_file(base_dir / "license.lic", check_remote=True)
+    if not ok:
+        _show_error_popup("Coursera Auto-Complete — Session Terminated", msg)
+        return False, msg
+    return True, ""
