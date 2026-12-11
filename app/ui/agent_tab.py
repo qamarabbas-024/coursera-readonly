@@ -125,7 +125,10 @@ class AgentTabMixin:
             hover_color="#a44a39",
             command=self._logout_coursera,
         )
-        self.logout_btn.pack(side="left", padx=4, pady=8)
+        # Hide Logout / Switch Account on locked single-account client builds
+        base_dir = getattr(self, "base_dir", None)
+        if not (base_dir is not None and (base_dir / ".locked_client").exists()):
+            self.logout_btn.pack(side="left", padx=4, pady=8)
 
         self.login_status_lbl = ctk.CTkLabel(
             top_ctrl, text="Status: Not Connected", text_color="#f4a261"

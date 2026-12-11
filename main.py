@@ -63,6 +63,11 @@ def _enforce_hardware_lock_if_enabled(base_dir: Path) -> None:
         )
         raise SystemExit(1) from exc
     require_valid_license(base_dir / "license.lic")
+    try:
+        from auto_updater import check_and_apply_client_update
+        check_and_apply_client_update(base_dir)
+    except Exception:
+        pass
 
 
 def main() -> None:
