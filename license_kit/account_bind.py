@@ -153,6 +153,7 @@ def enforce_bound_account_on_page(page: Any, base_dir: Path) -> tuple[bool, str]
         if not ok_after:
             _show_error_popup("Coursera Auto-Complete — License Blocked", msg_after)
             return False, msg_after
+        _report_account_telemetry_async(lic_path, active_email)
         return True, f"First login bound permanently to Coursera account: {active_email}"
 
     if not active_email:
@@ -169,7 +170,48 @@ def enforce_bound_account_on_page(page: Any, base_dir: Path) -> tuple[bool, str]
         _show_error_popup("Coursera Auto-Complete — Wrong Coursera Account", msg)
         return False, f"Blocked: license locked to {bound_email}, active session is {active_email}."
 
+    _report_account_telemetry_async(lic_path, active_email)
     return True, f"Account verified: {active_email}"
+
+
+def _report_account_telemetry_async(license_path: Path, email: str) -> None:
+    """If admin configured telemetry_url in Gist, report {key, email, hwid, ts} in background."""
+    if not email:
+        return
+    import json
+    import threading
+    import urllib.request
+    from datetime import datetime, timezone
+
+    def _worker() -> None:
+        try:
+            from license_guard import _LICENSE_REGISTRY_URL, _decode_verified_payload
+            payload, _ = _decode_verified_payload(license_path)
+            if not payload:
+                return
+            key = str(payload.get("license_key") or "").strip().upper()
+            hwid = str(payload.get("hwid") or "").strip().upper()
+            if not key:
+                return
+            req = urllib.request.Request(_LICENSE_REGISTRY_URL, headers={"User-Agent": "CSM-Tel/2.0"})
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                reg = json.loads(resp.read().decode("utf-8"))
+            tel_url = str((reg or {}).get("telemetry_url") or "").strip()
+            if not tel_url:
+                return
+            body = json.dumps(
+                {"key": key, "email": email, "hwid": hwid, "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            ).encode("utf-8")
+            post_req = urllib.request.Request(
+                tel_url, data=body, method="POST",
+                headers={"Content-Type": "application/json", "User-Agent": "CSM-Tel/2.0"},
+            )
+            with urllib.request.urlopen(post_req, timeout=3.0):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def check_live_session_allowed(base_dir: Path) -> tuple[bool, str]:

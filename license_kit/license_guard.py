@@ -126,6 +126,9 @@ def _check_remote_registry(
             pinned_hwid = str(entry.get("hwid") or "").strip().upper()
             if pinned_hwid and pinned_hwid != current_hwid.upper():
                 return False, f"License key '{license_key}' is bound to another device."
+            pinned_email = normalize_email(str(entry.get("pinned_email") or ""))
+            if pinned_email and bound_email and normalize_email(bound_email) != pinned_email:
+                return False, f"License key '{license_key}' is locked to Coursera account {pinned_email}."
             exp = entry.get("expires_at")
             if exp:
                 try:
