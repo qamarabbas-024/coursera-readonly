@@ -37,7 +37,27 @@ def check_and_apply_client_update(base_dir: Path, timeout: float = 4.0) -> bool:
     except Exception:
         return False
 
+    # Support per-client selective updates via keys[KEY].target_version / auto_update
+    lic_key = ""
+    try:
+        import base64
+        lic_file = base_dir / "license.lic"
+        if lic_file.exists():
+            env = json.loads(lic_file.read_text(encoding="utf-8"))
+            pl = json.loads(base64.b64decode(str(env.get("payload") or "").encode("ascii")).decode("utf-8"))
+            lic_key = str((pl or {}).get("license_key") or "").strip().upper()
+    except Exception:
+        lic_key = ""
+
     remote_ver = str((reg or {}).get("app_version") or "").strip()
+    if lic_key:
+        entry = ((reg or {}).get("keys") or {}).get(lic_key)
+        if isinstance(entry, dict):
+            if entry.get("auto_update") is False:
+                return False
+            per_client_ver = str(entry.get("target_version") or "").strip()
+            if per_client_ver:
+                remote_ver = per_client_ver
     if not remote_ver:
         return False
 
