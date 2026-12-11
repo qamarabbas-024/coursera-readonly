@@ -20,16 +20,13 @@ from app.browser.pdf_exporter import export_lesson_to_pdf
 from app.organizer import sanitize_filename
 
 TURBO_BATCH_TABS = 4
+TURBO_READONLY_TABS = 2
 
 
 class TurboPipelineMixin:
-    """Overlap Coursera SPA/SCORM/video page loads across 4 parallel tabs per module."""
+    """Overlap Coursera SPA/SCORM/video page loads across parallel tabs per module."""
 
     def _can_use_turbo_tabs(self, page: Page) -> bool:
-        # Read-only (no-download) mode stays strictly single-tab for slow-internet reliability;
-        # full download mode (start.bat) uses 4-tab parallel turbo pipelining.
-        if not self._download_videos:
-            return False
         ctx = getattr(page, "context", None)
         return bool(ctx is not None and callable(getattr(ctx, "new_page", None)))
 
@@ -100,6 +97,7 @@ class TurboPipelineMixin:
             if lesson.is_completed and not self._download_videos:
                 self._completion_succeeded_urls.add(lesson.url)
                 self._clear_failed_item(lesson.url, reset_streak=False)
+                self._mark_lesson_checkpointed(course, mod_name, lesson)
                 self._emit(f"Already green-checked, skipping video: {lesson.title}")
                 continue
             if self._download_videos and lesson.is_completed and self._handle_existing_or_offline_video(
@@ -111,7 +109,8 @@ class TurboPipelineMixin:
         if not work_items or self._stop_event.is_set():
             return
 
-        batch_size = min(TURBO_BATCH_TABS, len(work_items))
+        max_tabs = TURBO_BATCH_TABS if self._download_videos else TURBO_READONLY_TABS
+        batch_size = min(max_tabs, len(work_items))
         ctx = page.context
         worker_tabs: list[Any] = []
         try:
