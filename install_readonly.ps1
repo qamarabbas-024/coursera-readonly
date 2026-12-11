@@ -58,10 +58,14 @@ function Copy-ReadonlyAppTree {
         throw "Downloaded archive is missing required files (main.py / app/). Aborting without modifying '$TargetDir'."
     }
 
-    # Clean old app/ directory before copying fresh code so deleted modules never linger
+    # Clean old app/ and license_kit/ before copying fresh code so deleted modules never linger
+    # and PowerShell Copy-Item never nests license_kit\license_kit on upgrades
     $destApp = Join-Path $TargetDir "app"
-    if (Test-Path $destApp) {
-        Remove-Item -Path $destApp -Recurse -Force
+    foreach ($cleanDir in @("app", "license_kit")) {
+        $destClean = Join-Path $TargetDir $cleanDir
+        if (Test-Path $destClean) {
+            Remove-Item -Path $destClean -Recurse -Force
+        }
     }
 
     Get-ChildItem -Path $SourceDir -Force | ForEach-Object {
