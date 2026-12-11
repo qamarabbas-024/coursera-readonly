@@ -82,12 +82,24 @@ _MUTE_MEDIA_INIT_SCRIPT = """(() => {
 
 
 def find_installed_chrome() -> Path | None:
-    """Detect installed Google Chrome executable on Windows."""
-    candidates = [
-        Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-        Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
-    ]
+    """Detect installed Google Chrome (or Microsoft Edge Chromium fallback) on Windows."""
+    candidates: list[Path] = []
+    prog_files = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    prog_files_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+
+    for base in (prog_files, prog_files_x86):
+        if base:
+            candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    if local_app_data:
+        candidates.append(
+            Path(local_app_data) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        )
+    # Fallback to Microsoft Edge (Chromium-based, supports identical CDP debugging flags)
+    for base in (prog_files_x86, prog_files):
+        if base:
+            candidates.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+
     for c in candidates:
         if c.exists() and c.is_file():
             return c

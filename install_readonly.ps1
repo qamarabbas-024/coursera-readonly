@@ -6,7 +6,7 @@
     and creates/overwrites the Desktop shortcut.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/qamarabbas-024/coursera-readonly/main/install_readonly.ps1 | iex
+    irm https://github.com/qamarabbas-024/coursera-readonly/raw/main/install_readonly.ps1 | iex
 #>
 
 $ErrorActionPreference = "Stop"
@@ -37,10 +37,10 @@ function Copy-ReadonlyAppTree {
         "reports",
         "wheels"
     )
-    $preserveFilePatterns = @("*.db", "*.db-wal", "*.db-shm", "*.bak", "*.log")
+    $preserveFilePatterns = @("*.db", "*.db-wal", "*.db-shm", "*.bak", "*.log", "license.lic", ".locked_client")
 
     # Exclude dev/full-download files so only Readonly (Auto-Complete Only) remains
-    $excludeTopDirs = @(".git", ".github", "tests", "start readonly", "__pycache__")
+    $excludeTopDirs = @(".git", ".github", "tests", "start readonly", "backups", "network_fix", "__pycache__")
     $excludeTopFiles = @(
         "start.bat",
         "start_manual.bat",
@@ -50,6 +50,11 @@ function Copy-ReadonlyAppTree {
         "pyproject.toml",
         ".gitignore"
     )
+
+    # Validate extracted source BEFORE touching existing target app/
+    if (-not (Test-Path (Join-Path $SourceDir "main.py")) -or -not (Test-Path (Join-Path $SourceDir "app"))) {
+        throw "Downloaded archive is missing required files (main.py / app/). Aborting without modifying '$TargetDir'."
+    }
 
     # Clean old app/ directory before copying fresh code so deleted modules never linger
     $destApp = Join-Path $TargetDir "app"
@@ -91,10 +96,14 @@ function Copy-ReadonlyAppTree {
         }
     }
 
-    # Remove any __pycache__ inside app/
+    # Remove any __pycache__ inside app/ and never ship admin keygen.py to clients
     if (Test-Path $destApp) {
-        Get-ChildItem -Path $destApp -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+        Get-ChildItem -Path $destApp -Recurse -Directory -Force -Filter "__pycache__" -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $keygenPath = Join-Path $TargetDir "license_kit\keygen.py"
+    if (Test-Path $keygenPath) {
+        Remove-Item -Path $keygenPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -144,16 +153,25 @@ function New-OverwrittenDesktopShortcut {
 
 function Install-CourseraReadonly {
     param(
-        [string]$InstallDir = $(if ($env:CSM_INSTALL_DIR) { $env:CSM_INSTALL_DIR } else { "C:\Coursera" }),
+        [string]$InstallDir = $(
+            if ($env:CSM_INSTALL_DIR) { $env:CSM_INSTALL_DIR }
+            elseif ($env:CSM_LOCKED_CLIENT -eq "1") { Join-Path $env:LOCALAPPDATA ".csm" }
+            else { "C:\Coursera" }
+        ),
         [string]$RepoOwner = $(if ($env:CSM_REPO_OWNER) { $env:CSM_REPO_OWNER } else { "qamarabbas-024" }),
         [string]$RepoName = $(if ($env:CSM_REPO_NAME) { $env:CSM_REPO_NAME } else { "coursera-readonly" }),
         [string]$Branch = $(if ($env:CSM_BRANCH) { $env:CSM_BRANCH } else { "main" }),
         [string]$GitHubToken = $env:CSM_GITHUB_TOKEN,
+        [switch]$LockedClient,
+        [string]$ClientName = $(if ($env:CSM_CLIENT_NAME) { $env:CSM_CLIENT_NAME } else { "Authorized Client" }),
         [switch]$SkipSetup
     )
 
     if (-not $SkipSetup -and $env:CSM_SKIP_SETUP -eq "1") {
         $SkipSetup = $true
+    }
+    if (-not $LockedClient -and $env:CSM_LOCKED_CLIENT -eq "1") {
+        $LockedClient = $true
     }
 
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -210,12 +228,34 @@ function Install-CourseraReadonly {
         } else {
             Push-Location $InstallDir
             try {
-                & cmd.exe /c "setup.bat --no-pause"
+                & cmd.exe /d /c "`"$setupBat`" --no-pause --skip-ffmpeg"
                 if ($LASTEXITCODE -ne 0) {
                     throw "setup.bat exited with code $LASTEXITCODE."
                 }
             } finally {
                 Pop-Location
+            }
+        }
+
+        if ($LockedClient) {
+            Write-Host ""
+            Write-Host "[Lock] Binding hardware license to this PC and hiding install folder..." -ForegroundColor Yellow
+            $markerPath = Join-Path $InstallDir ".locked_client"
+            [System.IO.File]::WriteAllText($markerPath, "1", [System.Text.UTF8Encoding]::new($false))
+            $venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
+            $licPath = Join-Path $InstallDir "license.lic"
+            if ((Test-Path $venvPy) -and (-not (Test-Path $licPath))) {
+                $bindCode = "import sys; sys.path.insert(0, r'$InstallDir\license_kit'); from license_guard import bind_license_to_this_pc; bind_license_to_this_pc(r'$licPath', r'$ClientName')"
+                & $venvPy -c $bindCode
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Failed to bind hardware license to this machine."
+                }
+            }
+            # Hide ONLY the top-level directory (never recursive /S and never +S, so SQLite & Chrome work 100%)
+            try {
+                $dirItem = Get-Item -Path $InstallDir -Force
+                $dirItem.Attributes = $dirItem.Attributes -bor [System.IO.FileAttributes]::Hidden
+            } catch {
             }
         }
 

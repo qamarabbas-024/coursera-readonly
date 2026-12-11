@@ -1,9 +1,18 @@
 @echo off
-setlocal
+setlocal EnableExtensions
+chcp 65001 >nul 2>nul
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 cd /d "%~dp0"
 
 set "NO_PAUSE=0"
-if /i "%~1"=="--no-pause" set "NO_PAUSE=1"
+set "SKIP_FFMPEG=0"
+for %%A in (%*) do (
+    if /i "%%~A"=="--no-pause" set "NO_PAUSE=1"
+    if /i "%%~A"=="--skip-ffmpeg" set "SKIP_FFMPEG=1"
+    if /i "%%~A"=="--readonly" set "SKIP_FFMPEG=1"
+)
+if not exist "%~dp0start.bat" set "SKIP_FFMPEG=1"
 
 echo ==================================================
 echo  Universal Coursera Study Manager - Environment Setup
@@ -35,10 +44,11 @@ if not defined PY_CMD (
 )
 
 :python_ready
-for /f "delims=" %%E in ('call %PY_CMD% -c "import sys; print(sys.executable)"') do set "PY_EXE_PATH=%%E"
-echo Found Python: %PY_EXE_PATH%
+set "PY_EXE_PATH="
+for /f "usebackq delims=" %%E in (`cmd /c "%PY_CMD% -c ""import sys; print(sys.executable)"""`) do set "PY_EXE_PATH=%%E"
+echo Found Python: "%PY_EXE_PATH%"
 call %PY_CMD% --version
-call :ensure_user_path_for_exe "%PY_EXE_PATH%"
+if defined PY_EXE_PATH call :ensure_user_path_for_exe "%PY_EXE_PATH%"
 
 echo.
 echo [2/6] Checking virtual environment (.venv) and pip...
@@ -75,12 +85,11 @@ if exist "wheels\*.whl" (
     ".\.venv\Scripts\python.exe" -m pip install --no-index --find-links="wheels" -r requirements.txt
     if not errorlevel 1 goto libs_ready
     echo Offline wheel install incomplete for this Python build; reusing local wheels with online PyPI...
-    ".\.venv\Scripts\python.exe" -m pip install --find-links="wheels" -r requirements.txt
+    ".\.venv\Scripts\python.exe" -m pip install --prefer-binary --retries 3 --timeout 60 --find-links="wheels" -r requirements.txt
     if errorlevel 1 goto setup_error
 ) else (
-    ".\.venv\Scripts\python.exe" -m pip install --upgrade pip
-    if errorlevel 1 goto setup_error
-    ".\.venv\Scripts\python.exe" -m pip install -r requirements.txt
+    ".\.venv\Scripts\python.exe" -m pip install --upgrade pip --retries 2 --timeout 30 >nul 2>nul
+    ".\.venv\Scripts\python.exe" -m pip install --prefer-binary --retries 3 --timeout 60 -r requirements.txt
     if errorlevel 1 goto setup_error
 )
 :libs_ready
@@ -91,8 +100,12 @@ echo [4/6] Scanning Playwright Chromium browser runtime...
 if errorlevel 1 (
     echo Playwright Chromium browser missing; installing...
     ".\.venv\Scripts\python.exe" -m playwright install chromium
-    if errorlevel 1 goto setup_error
-    ".\.venv\Scripts\python.exe" -c "import os; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); exe=p.chromium.executable_path; p.stop(); raise SystemExit(0 if exe and os.path.exists(exe) else 1)" >nul 2>nul
+    if errorlevel 1 (
+        echo Retrying Playwright Chromium install...
+        ".\.venv\Scripts\python.exe" -m playwright install chromium
+        if errorlevel 1 goto setup_error
+    )
+    ".\.venv\Scripts\python.exe" -c "import os; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); exe=p.chromium.executable_path; p.stop(); raise SystemExit(0 if exe and os.path.exists(exe) else 1)"
     if errorlevel 1 (
         echo ERROR: Playwright Chromium verification failed after install.
         goto setup_error
@@ -103,6 +116,10 @@ if errorlevel 1 (
 
 echo.
 echo [5/6] Checking FFmpeg / FFprobe and User PATH...
+if "%SKIP_FFMPEG%"=="1" (
+    echo Read-Only mode active; skipping FFmpeg install.
+    goto verify_imports
+)
 call :find_ffmpeg
 if defined FFMPEG_EXE goto ffmpeg_found
 
@@ -131,7 +148,7 @@ ffprobe -version | findstr /B /C:"ffprobe version"
 :verify_imports
 echo.
 echo [6/6] Running final environment verification...
-".\.venv\Scripts\python.exe" -c "import tkinter, customtkinter, playwright, requests, rich, pydantic, click, main; print('Setup verified OK')"
+".\.venv\Scripts\python.exe" -c "import tkinter, customtkinter, playwright, requests, rich, pydantic, click, main; tkinter.Tcl().eval('info patchlevel'); print('Setup verified OK')"
 if errorlevel 1 goto setup_error
 
 echo.
