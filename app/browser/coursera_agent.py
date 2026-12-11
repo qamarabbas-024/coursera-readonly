@@ -61,6 +61,7 @@ from app.browser.official_downloads import (
     _VideoDownloadOption as _VideoDownloadOption,
 )
 from app.browser.session_manager import BrowserSessionManager
+from app.browser.turbo_pipeline import TurboPipelineMixin
 from app.connectivity import check_internet
 from app.database import Database
 from app.ffprobe_checker import VideoProbeResult, probe_video
@@ -73,6 +74,7 @@ class CourseraAutonomousAgent(
     LessonCompletionMixin,
     OfficialDownloadMixin,
     LibraryAuditMixin,
+    TurboPipelineMixin,
 ):
     """Processes enrolled Coursera video lessons using a bounded official-download queue."""
 
@@ -777,8 +779,15 @@ class CourseraAutonomousAgent(
                 self.current_module = mod_name
                 retry_lessons: dict[str, DiscoveredLesson] = {}
 
-                seen_urls: set[str] = set()
-                for idx, lesson in enumerate(mod.lessons):
+                if self._can_use_turbo_tabs(page) and len(mod.lessons) >= 2:
+                    self._run_module_with_turbo_tabs(
+                        page, course, mod_name, course_folder, mod_id, mod_folder,
+                        mod.lessons, pending_imports, retry_lessons,
+                    )
+                    seen_urls = set()
+                else:
+                    seen_urls = set()
+                for idx, lesson in enumerate([] if (self._can_use_turbo_tabs(page) and len(mod.lessons) >= 2) else mod.lessons):
                     if idx >= 500:
                         self._emit("Reached max lesson scan limit (500) to prevent infinite loop.")
                         break
