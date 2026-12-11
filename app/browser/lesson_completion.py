@@ -1008,16 +1008,14 @@ class LessonCompletionMixin:
                 if self._complete_coach_dialogue(page, lesson_url, title):
                     return True
 
-            if item_type in ("ungradedwidget", "ungraded-widget"):
-                if self._complete_ungraded_widget_iframe(page, lesson_url, title):
-                    return True
             if self._is_item_locked(page, lesson_url):
                 self._emit(f"Skipped locked item (requires prior manual submission): {title}")
                 return False
 
+            wait_ms = 12000 if item_type in ("ungradedwidget", "ungraded-widget") else 6000
             try:
                 page.locator(READING_WAIT_SELECTOR).first.wait_for(
-                    state="attached", timeout=5000
+                    state="attached", timeout=wait_ms
                 )
             except PlaywrightTimeoutError:
                 pass
@@ -1029,6 +1027,24 @@ class LessonCompletionMixin:
             if self._is_item_locked(page, lesson_url):
                 self._emit(f"Skipped locked item (requires prior manual submission): {title}")
                 return False
+
+            # Scroll outer Coursera main content pane below tall ungradedWidget <iframe> boxes
+            # so "Mark as completed" / "Mark as done" below the fold becomes visible & clickable.
+            if item_type in ("ungradedwidget", "ungraded-widget") and hasattr(page, "evaluate"):
+                try:
+                    page.evaluate(
+                        """() => {
+                            window.scrollTo(0, document.body.scrollHeight);
+                            for (const el of document.querySelectorAll('#main, main, [role="main"], .rc-ItemView, div')) {
+                                if (el.scrollHeight > el.clientHeight + 80) {
+                                    el.scrollTop = el.scrollHeight;
+                                }
+                            }
+                        }"""
+                    )
+                    page.wait_for_timeout(200)
+                except Exception:
+                    pass
 
             btn = page.locator(READING_MAIN_MARK_COMPLETE_SELECTOR).first
             if btn.count() == 0:
@@ -1045,7 +1061,7 @@ class LessonCompletionMixin:
                     except Exception:
                         btn.evaluate("el => el.click()")
                 confirmed = False
-                for _ in range(10):
+                for _ in range(30):
                     if self._is_outline_item_completed(page, lesson_url) or already_done.count() > 0:
                         confirmed = True
                         break
@@ -1114,7 +1130,7 @@ class LessonCompletionMixin:
                     except Exception:
                         btn.evaluate("el => el.click()")
                 confirmed = False
-                for _ in range(10):
+                for _ in range(30):
                     if self._is_outline_item_completed(page, lesson_url) or already_done.count() > 0:
                         confirmed = True
                         break
@@ -1135,8 +1151,33 @@ class LessonCompletionMixin:
             if already_done.count() > 0:
                 self._emit(f"Already completed reading/dialogue: {title}")
                 return True
-            if item_type in ("ungradedwidget", "ungraded-widget") and hasattr(self, "_locked_item_urls"):
-                self._locked_item_urls.add(lesson_url)
+
+            # Also check child iframes in case "Mark as completed" / "Mark as done" lives inside a widget iframe
+            for frm in list(getattr(page, "frames", []) or []):
+                if frm is page or frm is getattr(page, "main_frame", None):
+                    continue
+                try:
+                    fbtn = frm.locator(READING_MARK_COMPLETE_SELECTOR).first
+                    if fbtn.count() > 0 and fbtn.is_visible():
+                        fbtn.scroll_into_view_if_needed()
+                        try:
+                            fbtn.click(timeout=3000)
+                        except Exception:
+                            fbtn.evaluate("el => el.click()")
+                        for _ in range(30):
+                            if self._is_outline_item_completed(page, lesson_url) or already_done.count() > 0:
+                                self._emit(f"Marked reading/dialogue complete (iframe button): {title}")
+                                return True
+                            page.wait_for_timeout(100)
+                except Exception:
+                    continue
+
+            # Fallback for SCORM / Articulate Rise / Macquarie ungradedWidgets that auto-complete via iframe scroll
+            if item_type in ("ungradedwidget", "ungraded-widget"):
+                if self._complete_ungraded_widget_iframe(page, lesson_url, title):
+                    return True
+                if hasattr(self, "_locked_item_urls"):
+                    self._locked_item_urls.add(lesson_url)
             self._emit(f"Visited reading/dialogue without complete button: {title}")
             return False
         except Exception as exc:

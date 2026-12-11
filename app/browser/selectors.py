@@ -206,23 +206,33 @@ COACH_CONFIRM_END_BUTTON_SELECTOR = (
 )
 
 # Reading item selectors
+# Do NOT include "Go to next item" in READING_WAIT_SELECTOR: Coursera renders a persistent
+# floating "Go to next item ->" button while /ungradedWidget/ is still a loading spinner.
 READING_WAIT_SELECTOR = (
     "[data-testid='mark-complete'], "
     "button:has-text('Mark as completed'), "
     "button:has-text('Mark as complete'), "
     "button:has-text('Mark as done'), "
+    "[role='button']:has-text('Mark as completed'), "
+    "[role='button']:has-text('Mark as done'), "
     "button:has-text('Got it'), "
-    "button:has-text('Completed'), "
-    "button:has-text('Go to next item')"
+    "main :text-is('Completed')"
 )
 READING_ALREADY_DONE_SELECTOR = (
-    "button:text-is('Completed'):visible, [data-testid='mark-complete'][aria-pressed='true']"
+    "button:text-is('Completed'):visible, "
+    "[data-testid='mark-complete'][aria-pressed='true'], "
+    "main span:text-is('Completed'):visible, "
+    "main div:text-is('Completed'):visible, "
+    "[role='main'] span:text-is('Completed'):visible, "
+    "[role='main'] div:text-is('Completed'):visible"
 )
 READING_MARK_COMPLETE_SELECTOR = (
     "[data-testid='mark-complete']:visible, "
     "button:has-text('Mark as completed'):visible, "
     "button:has-text('Mark as complete'):visible, "
-    "button:has-text('Mark as done'):visible"
+    "button:has-text('Mark as done'):visible, "
+    "[role='button']:has-text('Mark as completed'):visible, "
+    "[role='button']:has-text('Mark as done'):visible"
 )
 READING_MAIN_MARK_COMPLETE_SELECTOR = (
     "main [data-testid='mark-complete']:visible, "
@@ -232,7 +242,9 @@ READING_MAIN_MARK_COMPLETE_SELECTOR = (
     "main button:has-text('Mark as complete'):visible, "
     "[role='main'] button:has-text('Mark as complete'):visible, "
     "main button:has-text('Mark as done'):visible, "
-    "[role='main'] button:has-text('Mark as done'):visible"
+    "[role='main'] button:has-text('Mark as done'):visible, "
+    "main [role='button']:has-text('Mark as completed'):visible, "
+    "[role='main'] [role='button']:has-text('Mark as done'):visible"
 )
 
 # Official Files / Downloads panel selectors

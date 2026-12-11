@@ -691,7 +691,7 @@ class CourseraAutonomousAgent(
                         and is_completable_non_video(lsn.content_type, lsn.title, lsn.url)
                     )
                 )
-                force_live_verify = not self._download_videos and (incomplete_videos + incomplete_readings) > 0 and hasattr(page, "locator")
+                force_live_verify = (incomplete_videos + incomplete_readings) > 0 and hasattr(page, "locator")
                 needs_recheck = (
                     self._auto_complete_videos
                     and not self._stop_event.is_set()

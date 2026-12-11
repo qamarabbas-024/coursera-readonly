@@ -191,16 +191,14 @@ class TurboPipelineMixin:
         lesson: DiscoveredLesson,
     ) -> None:
         itype = item_type_from_href(lesson.url)
-        if self._download_videos and itype in ("ungradedwidget", "ungraded-widget"):
+        # Only short-circuit to PDF export when the ungradedWidget is ALREADY green-checked;
+        # uncompleted ungradedWidgets (e.g. IBM Skills Network readings/glossaries) MUST run
+        # _process_non_video_lesson_in_run so "Mark as completed" below the iframe is clicked first
+        # (and _process_non_video_lesson_in_run then exports the PDF automatically).
+        if self._download_videos and lesson.is_completed and itype in ("ungradedwidget", "ungraded-widget"):
             pdf_path, attachments = export_lesson_to_pdf(tab, lesson.url, lesson.title, dest_dir)
             if pdf_path is not None:
                 att_s = f" (+{len(attachments)} attachment)" if attachments else ""
                 self._emit(f"Saved PDF: {pdf_path.name}{att_s}")
-                if not lesson.is_completed:
-                    self.readings_completed_count += 1
-                    self._completion_succeeded_urls.add(lesson.url)
-                    self._clear_failed_item(lesson.url)
-                    self._bump_course_progress("reading", True)
-                    self._mark_lesson_checkpointed(course, mod_name, lesson)
                 return
         self._process_non_video_lesson_in_run(tab, course, mod_name, lesson)
