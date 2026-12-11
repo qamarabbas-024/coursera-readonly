@@ -26,19 +26,30 @@ if defined PY_CMD goto python_ready
 
 echo Real Python 3.10+ not found on PATH or standard install folders.
 where winget >nul 2>nul
-if errorlevel 1 (
-    echo ERROR: Python 3.10+ is missing and winget is unavailable.
-    echo Download Python 3.12 from https://www.python.org/downloads/windows/
-    echo Check "Add python.exe to PATH" during installation, then re-run setup.bat.
-    goto setup_error
+if not errorlevel 1 (
+    echo Attempting to install Python 3.12 via winget...
+    winget install --id Python.Python.3.12 -e --source winget --scope user --silent --accept-source-agreements --accept-package-agreements
+    call :refresh_path
+    call :find_python
+    if defined PY_CMD goto python_ready
 )
 
-echo Attempting to install Python 3.12 via winget...
-winget install --id Python.Python.3.12 -e --source winget --accept-source-agreements --accept-package-agreements
+echo Downloading official Python 3.12.9 installer directly from python.org...
+set "PY_INSTALLER=%TEMP%\csm_python_312.exe"
+curl.exe -fSL --retry 3 --retry-delay 2 "https://www.python.org/ftp/python/3.12.9/python-3.12.9-amd64.exe" -o "%PY_INSTALLER%"
+if errorlevel 1 (
+    echo ERROR: Failed to download Python 3.12 installer from python.org.
+    echo Download manually from https://www.python.org/downloads/windows/ and check "Add python.exe to PATH".
+    goto setup_error
+)
+echo Installing Python 3.12 silently (no admin needed, includes tkinter and pip)...
+"%PY_INSTALLER%" /quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_tcltk=1 Include_pip=1 SimpleInstall=1
+set "PY_INST_RC=%errorlevel%"
+del /f /q "%PY_INSTALLER%" >nul 2>nul
 call :refresh_path
 call :find_python
 if not defined PY_CMD (
-    echo ERROR: Python 3.10+ could not be detected automatically after winget install.
+    echo ERROR: Python 3.10+ could not be detected after silent install ^(exit=%PY_INST_RC%^).
     echo Please install Python 3.12 from https://www.python.org/downloads/windows/ and re-run setup.bat.
     goto setup_error
 )
