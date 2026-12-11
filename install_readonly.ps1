@@ -233,31 +233,42 @@ function Install-CourseraReadonly {
         )
     }
 
-    # Stop any running python/pythonw processes inside $InstallDir so reinstall never hits locked files
+    # Stop any running python/pythonw/node or .csm debug browser processes locking files inside $InstallDir
+    # (never touches the user's personal Chrome tabs or AnyDesk — matches ONLY CommandLine/ExecutablePath inside $InstallDir)
     try {
         $normInstall = [System.IO.Path]::GetFullPath($InstallDir).ToLowerInvariant()
-        Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($normInstall) } |
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object {
+                ($_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().Contains($normInstall)) -or
+                ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($normInstall))
+            } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 700
     } catch {
     }
 
-    # Clean-slate reinstall when CSM_FRESH=1: wipe old install folder AND any legacy non-git C:\Coursera readonly folder
+    # Clean-slate reinstall when CSM_FRESH=1: wipe old install folder, legacy readonly folder, and old session/account anchor
     if ($env:CSM_FRESH -eq "1") {
+        if (Test-Path "HKCU:\Software\CSMClientLock") {
+            Remove-Item -Path "HKCU:\Software\CSMClientLock" -Recurse -Force -ErrorAction SilentlyContinue
+        }
         $wipeTargets = @($InstallDir)
         if ($InstallDir -ne "C:\Coursera" -and (Test-Path "C:\Coursera") -and (-not (Test-Path "C:\Coursera\.git")) -and (-not (Test-Path "C:\Coursera\start.bat"))) {
             $wipeTargets += "C:\Coursera"
         }
         foreach ($wt in $wipeTargets) {
             if (Test-Path $wt) {
-                Write-Host "[0/4] Clean reinstall (CSM_FRESH=1): removing old version at $wt..." -ForegroundColor Yellow
+                Write-Host "[0/4] Clean reinstall (CSM_FRESH=1): removing old version & session at $wt..." -ForegroundColor Yellow
                 try {
                     $oldItem = Get-Item -Path $wt -Force
                     $oldItem.Attributes = $oldItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
                 } catch {
                 }
-                Remove-Item -Path $wt -Recurse -Force
+                Remove-Item -Path $wt -Recurse -Force -ErrorAction SilentlyContinue
+                if (Test-Path $wt) {
+                    Start-Sleep -Seconds 1
+                    cmd.exe /d /c "rmdir /s /q `"$wt`"" >$null 2>$null
+                }
             }
         }
     }
