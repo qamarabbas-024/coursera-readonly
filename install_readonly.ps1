@@ -44,6 +44,7 @@ function Copy-ReadonlyAppTree {
     $excludeTopFiles = @(
         "start.bat",
         "start_manual.bat",
+        "manage_clients.bat",
         "download_google_it_support.bat",
         "download_google_it_support.py",
         "install.ps1",
@@ -101,7 +102,7 @@ function Copy-ReadonlyAppTree {
         Get-ChildItem -Path $destApp -Recurse -Directory -Force -Filter "__pycache__" -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
-    foreach ($adminScript in @("license_kit\keygen.py", "license_kit\manage_licenses.py")) {
+    foreach ($adminScript in @("license_kit\keygen.py", "license_kit\manage_licenses.py", "license_kit\admin_dashboard.py")) {
         $adminPath = Join-Path $TargetDir $adminScript
         if (Test-Path $adminPath) {
             Remove-Item -Path $adminPath -Force -ErrorAction SilentlyContinue
