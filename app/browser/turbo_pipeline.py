@@ -26,6 +26,10 @@ class TurboPipelineMixin:
     """Overlap Coursera SPA/SCORM/video page loads across 4 parallel tabs per module."""
 
     def _can_use_turbo_tabs(self, page: Page) -> bool:
+        # Read-only (no-download) mode stays strictly single-tab for slow-internet reliability;
+        # full download mode (start.bat) uses 4-tab parallel turbo pipelining.
+        if not self._download_videos:
+            return False
         ctx = getattr(page, "context", None)
         return bool(ctx is not None and callable(getattr(ctx, "new_page", None)))
 

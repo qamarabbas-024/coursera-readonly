@@ -45,7 +45,7 @@ if not defined PY_CMD (
 
 :python_ready
 set "PY_EXE_PATH="
-for /f "usebackq delims=" %%E in (`cmd /c "%PY_CMD% -c ""import sys; print(sys.executable)"""`) do set "PY_EXE_PATH=%%E"
+for /f "delims=" %%E in ('call %PY_CMD% -c "import sys; print(sys.executable)"') do set "PY_EXE_PATH=%%E"
 echo Found Python: "%PY_EXE_PATH%"
 call %PY_CMD% --version
 if defined PY_EXE_PATH call :ensure_user_path_for_exe "%PY_EXE_PATH%"
