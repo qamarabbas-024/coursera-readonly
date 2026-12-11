@@ -291,12 +291,12 @@ class BrowserSessionManager:
             if self._context is None:
                 if self._pw is None:
                     self._pw = sync_playwright().start()
-                self._context = self._pw.chromium.launch_persistent_context(
-                    user_data_dir=str(self.profile_dir),
-                    headless=False,
-                    accept_downloads=True,
-                    no_viewport=True,
-                    args=[
+                launch_kwargs: dict[str, object] = {
+                    "user_data_dir": str(self.profile_dir),
+                    "headless": False,
+                    "accept_downloads": True,
+                    "no_viewport": True,
+                    "args": [
                         "--start-maximized",
                         "--window-size=1280,900",
                         "--mute-audio",
@@ -304,7 +304,17 @@ class BrowserSessionManager:
                         "--disable-renderer-backgrounding",
                         "--disable-backgrounding-occluded-windows",
                     ],
-                )
+                }
+                installed_browser = find_installed_chrome()
+                if installed_browser is not None and installed_browser.name.lower() == "chrome.exe":
+                    try:
+                        self._context = self._pw.chromium.launch_persistent_context(
+                            channel="chrome", **launch_kwargs
+                        )
+                    except Exception:
+                        self._context = self._pw.chromium.launch_persistent_context(**launch_kwargs)
+                else:
+                    self._context = self._pw.chromium.launch_persistent_context(**launch_kwargs)
                 self._page = (
                     self._context.pages[0]
                     if self._context.pages

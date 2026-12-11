@@ -74,7 +74,9 @@ MODAL_ENROLL_CONFIRM_SELECTOR = (
 # Authenticated session detection
 LOGGED_IN_HEADER_SELECTOR = (
     "[data-testid='header-profile-button'], "
-    "button[aria-label*='Profile'], "
+    "[data-e2e='header-profile'], "
+    "button[aria-label*='Profile' i], "
+    "button[aria-label*='Account' i], "
     "[data-e2e='my-learning-page']"
 )
 SIGN_IN_CTA_SELECTOR = (

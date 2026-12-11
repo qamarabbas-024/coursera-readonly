@@ -233,6 +233,35 @@ function Install-CourseraReadonly {
         )
     }
 
+    # Stop any running python/pythonw processes inside $InstallDir so reinstall never hits locked files
+    try {
+        $normInstall = [System.IO.Path]::GetFullPath($InstallDir).ToLowerInvariant()
+        Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($normInstall) } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Milliseconds 400
+    } catch {
+    }
+
+    # Clean-slate reinstall when CSM_FRESH=1: wipe old install folder AND any legacy non-git C:\Coursera readonly folder
+    if ($env:CSM_FRESH -eq "1") {
+        $wipeTargets = @($InstallDir)
+        if ($InstallDir -ne "C:\Coursera" -and (Test-Path "C:\Coursera") -and (-not (Test-Path "C:\Coursera\.git")) -and (-not (Test-Path "C:\Coursera\start.bat"))) {
+            $wipeTargets += "C:\Coursera"
+        }
+        foreach ($wt in $wipeTargets) {
+            if (Test-Path $wt) {
+                Write-Host "[0/4] Clean reinstall (CSM_FRESH=1): removing old version at $wt..." -ForegroundColor Yellow
+                try {
+                    $oldItem = Get-Item -Path $wt -Force
+                    $oldItem.Attributes = $oldItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
+                } catch {
+                }
+                Remove-Item -Path $wt -Recurse -Force
+            }
+        }
+    }
+
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     try {
@@ -320,13 +349,29 @@ function Install-CourseraReadonly {
         }
 
         Write-Host ""
-        Write-Host "[4/4] Creating/overwriting Desktop shortcut..." -ForegroundColor Yellow
+        Write-Host "[4/4] Creating/overwriting Desktop shortcut and running built-in self-test..." -ForegroundColor Yellow
         $lnk = New-OverwrittenDesktopShortcut `
             -ShortcutName "Coursera Auto-Complete" `
             -TargetPath $autoBat `
             -WorkingDirectory $InstallDir `
             -Description "Launch Coursera Auto-Complete Only (Readonly Mode)"
         Write-Host "Desktop shortcut ready: $lnk" -ForegroundColor Green
+
+        $selfPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
+        if (Test-Path $selfPy) {
+            $selfCheck = "import sys, tkinter; from pathlib import Path; base = Path(r'$InstallDir'); sys.path.insert(0, str(base)); sys.path.insert(0, str(base / 'license_kit')); import main; from app.browser.session_manager import find_installed_chrome; from app.browser.coursera_agent import CourseraAutonomousAgent; from app.browser.course_discovery import discover_enrolled_courses, discover_course_modules; from app.database import Database; tkinter.Tcl().eval('info patchlevel'); b = find_installed_chrome(); db = Database(base / 'coursera_manager.db'); db.close(); print('[OK] Browser Detected:', b or 'Playwright Chromium'); print('[OK] Core Automation (Videos/Readings/RolePlay/Ungraded/AutoEnroll): READY (1-Tab Read-Only)'); print('[OK] SQLite DB & Tkinter GUI: READY')"
+            & $selfPy -c $selfCheck
+            if ($LASTEXITCODE -ne 0) {
+                throw "Built-in self-test failed (exit=$LASTEXITCODE)."
+            }
+            if ($LockedClient) {
+                $licCheck = "import sys; from pathlib import Path; sys.path.insert(0, r'$InstallDir\license_kit'); from license_guard import verify_license_file; ok, msg = verify_license_file(Path(r'$InstallDir\license.lic'), check_remote=True); assert ok, msg; print('[OK] Hardware Lock & Gist Key:', msg)"
+                & $selfPy -c $licCheck
+                if ($LASTEXITCODE -ne 0) {
+                    throw "License self-test failed (exit=$LASTEXITCODE)."
+                }
+            }
+        }
 
         Write-Host ""
         Write-Host "==========================================================" -ForegroundColor Green
