@@ -216,6 +216,37 @@ COACH_CONFIRM_END_BUTTON_SELECTOR = (
     "button:has-text('Yes, end role play'):visible"
 )
 
+# Optional / ungraded discussion prompt selectors
+DISCUSSION_WAIT_SELECTOR = (
+    "main :text('Response submitted'), "
+    "[role='main'] :text('Response submitted'), "
+    "main [contenteditable='true'], "
+    "[role='main'] [contenteditable='true'], "
+    "main textarea, "
+    "[role='main'] textarea, "
+    "button:text-is('Reply'):visible"
+)
+DISCUSSION_SUBMITTED_SELECTOR = (
+    "main :text('Response submitted'):visible, "
+    "[role='main'] :text('Response submitted'):visible, "
+    "main :text('Your response has been submitted'):visible, "
+    "[role='main'] :text('Your response has been submitted'):visible"
+)
+DISCUSSION_INPUT_SELECTOR = (
+    "main [contenteditable='true']:visible, "
+    "[role='main'] [contenteditable='true']:visible, "
+    "main textarea[placeholder*='response' i]:visible, "
+    "[role='main'] textarea[placeholder*='response' i]:visible, "
+    "main textarea:visible, "
+    "[role='main'] textarea:visible"
+)
+DISCUSSION_REPLY_BUTTON_SELECTOR = (
+    "main button:text-is('Reply'):visible, "
+    "[role='main'] button:text-is('Reply'):visible, "
+    "main [role='button']:text-is('Reply'):visible, "
+    "[role='main'] [role='button']:text-is('Reply'):visible"
+)
+
 # Reading item selectors
 # Do NOT include "Go to next item" in READING_WAIT_SELECTOR: Coursera renders a persistent
 # floating "Go to next item ->" button while /ungradedWidget/ is still a loading spinner.

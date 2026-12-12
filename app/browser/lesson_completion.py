@@ -29,6 +29,10 @@ from app.browser.selectors import (
     COACH_JOIN_BUTTON_SELECTOR,
     COACH_START_DIALOGUE_BUTTON_SELECTOR,
     COACH_TRY_AGAIN_BUTTON_SELECTOR,
+    DISCUSSION_INPUT_SELECTOR,
+    DISCUSSION_REPLY_BUTTON_SELECTOR,
+    DISCUSSION_SUBMITTED_SELECTOR,
+    DISCUSSION_WAIT_SELECTOR,
     MODAL_DISMISS_BUTTON_SELECTOR,
     READING_ALREADY_DONE_SELECTOR,
     READING_MAIN_MARK_COMPLETE_SELECTOR,
@@ -918,6 +922,116 @@ class LessonCompletionMixin:
 
         return False
 
+    def _complete_discussion_prompt(
+        self, page: Page, lesson_url: str, title: str
+    ) -> bool:
+        """Submit 'good' on optional/ungraded Coursera discussion prompts (never graded discussions)."""
+        if self._is_item_locked(page, lesson_url):
+            self._emit(f"Skipped locked item (requires prior manual submission): {title}")
+            return False
+
+        try:
+            page.locator(DISCUSSION_WAIT_SELECTOR).first.wait_for(
+                state="attached", timeout=12000
+            )
+        except PlaywrightTimeoutError:
+            pass
+
+        if (
+            page.locator(DISCUSSION_SUBMITTED_SELECTOR).count() > 0
+            or self._is_outline_item_completed(page, lesson_url)
+        ):
+            self._emit(f"Already completed discussion prompt: {title}")
+            return True
+
+        # Safety guard: only auto-reply when optional/ungraded, never on graded discussions.
+        if hasattr(page, "evaluate"):
+            try:
+                is_optional = page.evaluate(
+                    r"""() => {
+                        const root = document.querySelector('main, [role="main"]') || document.body;
+                        const txt = (root ? root.innerText : '').toLowerCase();
+                        if (txt.includes('participation is optional')) return true;
+                        const hasGraded = /graded\s+assignment|counts\s+toward\s+your\s+grade|to\s+pass\s*:/i.test(txt);
+                        return !hasGraded;
+                    }"""
+                )
+                if is_optional is False:
+                    self._emit(f"Skipped graded discussion prompt (manual): {title}")
+                    return False
+            except Exception:
+                pass
+
+        input_loc = page.locator(DISCUSSION_INPUT_SELECTOR).first
+        if input_loc.count() == 0:
+            return False
+
+        try:
+            if hasattr(input_loc, "scroll_into_view_if_needed"):
+                input_loc.scroll_into_view_if_needed(timeout=3000)
+            input_loc.click(timeout=4000)
+        except Exception:
+            pass
+
+        typed = False
+        for action in (
+            lambda: input_loc.fill("good", timeout=4000),
+            lambda: input_loc.type("good", delay=15),
+        ):
+            try:
+                action()
+                typed = True
+                break
+            except Exception:
+                continue
+        if not typed and hasattr(page, "keyboard"):
+            try:
+                page.keyboard.type("good")
+                typed = True
+            except Exception:
+                pass
+        if not typed:
+            return False
+
+        if hasattr(page, "evaluate"):
+            try:
+                page.evaluate("() => window.scrollBy(0, 320)")
+            except Exception:
+                pass
+        page.wait_for_timeout(200)
+
+        reply_btn = page.locator(DISCUSSION_REPLY_BUTTON_SELECTOR).first
+        if reply_btn.count() == 0:
+            return False
+        try:
+            if hasattr(reply_btn, "scroll_into_view_if_needed"):
+                reply_btn.scroll_into_view_if_needed(timeout=3000)
+            reply_btn.click(timeout=5000)
+        except Exception:
+            return False
+
+        submitted = False
+        for _ in range(16):
+            if (
+                page.locator(DISCUSSION_SUBMITTED_SELECTOR).count() > 0
+                or self._is_outline_item_completed(page, lesson_url)
+            ):
+                submitted = True
+                break
+            page.wait_for_timeout(500)
+        if not submitted:
+            return False
+
+        if not self._is_outline_item_completed(page, lesson_url) and hasattr(page, "reload"):
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(500)
+            except Exception:
+                pass
+
+        self._emit(f"Marked reading/dialogue complete: {title}")
+        return True
+
     def _complete_ungraded_widget_iframe(
         self, page: Page, lesson_url: str, title: str
     ) -> bool:
@@ -1001,6 +1115,8 @@ class LessonCompletionMixin:
                 except Exception:
                     pass
                 return self._complete_ungraded_app_item(page, lesson_url, title)
+            if item_type == "discussionprompt":
+                return self._complete_discussion_prompt(page, lesson_url, title)
             if item_type in ("coach", "dialogue", "roleplay", "role-play") or (
                 item_type == ""
                 and ("role play" in title.lower() or "roleplay" in title.lower())

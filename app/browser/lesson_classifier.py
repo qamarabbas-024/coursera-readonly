@@ -60,6 +60,7 @@ COMPLETABLE_UNGRADED_TYPES = (
     "ungradedlargetext",
     "ungraded-widget",
     "ungradedlti",
+    "discussionprompt",
 )
 
 GRADED_OR_QUIZ_TYPES = (
@@ -74,7 +75,6 @@ GRADED_OR_QUIZ_TYPES = (
     "gradedlti",
     "discussion",
     "discussions",
-    "discussionprompt",
     "team",
     "notebook",
     "ungradedlab",
