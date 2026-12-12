@@ -21,6 +21,7 @@ from app.browser.selectors import (
     MODAL_ENROLL_CONFIRM_SELECTOR,
     MODULE_CONTENT_WAIT_SELECTOR,
     MODULE_WEEK_LINK_SELECTOR,
+    MY_LEARNING_CARD_LINK_SELECTOR,
     MY_LEARNING_MAIN_COURSE_LINK_SELECTOR,
     PAGE_HEADING_SELECTOR,
     SPEC_EXPAND_BUTTON_SELECTOR,
@@ -441,8 +442,354 @@ def _collect_my_learning_completed_slugs(page: Page) -> set[str]:
     return completed
 
 
-def collect_completed_tab_courses(page: Page) -> list[DiscoveredCourse]:
-    """Read Coursera My Learning COMPLETED tab once so previously finished courses get cached in SQLite."""
+_LAST_MY_LEARNING_SPECS: dict[int, list[str]] = {}
+
+
+def _remember_my_learning_specs(page: Page, specs: list[str]) -> None:
+    """Cache multi-page specialization URLs collected during My Learning pagination."""
+    if len(_LAST_MY_LEARNING_SPECS) >= 16:
+        _LAST_MY_LEARNING_SPECS.clear()
+    _LAST_MY_LEARNING_SPECS[id(page)] = list(specs)
+
+
+def _expand_my_learning_page_cards(page: Page) -> None:
+    """Expand 'Show more' / 'Load more' / 'Show all courses' buttons on the current My Learning page."""
+    if not hasattr(page, "evaluate"):
+        return
+    for _ in range(6):
+        try:
+            clicked = page.evaluate(
+                r"""() => {
+                    window.scrollTo(0, document.body.scrollHeight);
+                    const btns = Array.from(document.querySelectorAll('button'));
+                    for (const b of btns) {
+                        if (b.closest("nav[aria-label*='pagination' i], [data-testid*='pagination' i], [class*='pagination' i]")) {
+                            continue;
+                        }
+                        const txt = (b.innerText || '').trim().toLowerCase();
+                        if (
+                            b.offsetParent !== null &&
+                            !b.disabled &&
+                            (/^show\s+(\d+\s+)?more\b/i.test(txt) ||
+                             /^load\s+(\d+\s+)?more\b/i.test(txt) ||
+                             /^see\s+more\b/i.test(txt) ||
+                             /^(?:show|view|see)\s+all(?:\s+\d+)?\s+courses\b/i.test(txt))
+                        ) {
+                            b.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }"""
+            )
+            if clicked is not True:
+                break
+            page.wait_for_timeout(900)
+        except Exception:
+            break
+
+
+def _my_learning_page_signature(page: Page) -> tuple[str, ...]:
+    """Return an ordered signature of enrolled course and specialization slugs visible on the current page."""
+    if not hasattr(page, "evaluate"):
+        return ()
+    js = r"""() => {
+        const root = document.querySelector('main, [role="main"]') || document.body;
+        if (!root) return [];
+        const excludeSel = [
+            'nav', 'header', 'footer', 'aside',
+            "[data-testid*='recommend' i]", "[class*='recommend' i]", "[aria-label*='Recommended' i]",
+            "[data-testid*='promo' i]", "[class*='promo' i]",
+            "[class*='upsell' i]", "[data-testid*='upsell' i]"
+        ].join(', ');
+        const badHeadingRe = /\brecommended\b|\byou might (?:also )?like\b|\btop picks\b/i;
+        const seen = [];
+        const pushUnique = (val) => { if (val && !seen.includes(val)) seen.push(val); };
+        for (const a of root.querySelectorAll(
+            "a[href*='/learn/'], a[href*='/specializations/'], a[href*='/professional-certificates/']"
+        )) {
+            if (a.closest(excludeSel)) continue;
+            const sec = a.closest('section, [role="region"]');
+            if (sec) {
+                const h = sec.querySelector('h2, h3');
+                if (h && badHeadingRe.test(h.innerText || '')) continue;
+            }
+            const href = a.getAttribute('href') || '';
+            const m = /\/(learn|specializations|professional-certificates)\/([^/?#]+)/i.exec(href);
+            if (m) pushUnique(m[1].toLowerCase() + ':' + m[2].toLowerCase());
+        }
+        return seen;
+    }"""
+    try:
+        raw = page.evaluate(js)
+    except Exception:
+        return ()
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(x) for x in raw if isinstance(x, str) and x)
+
+
+def _collect_main_page_specializations(page: Page) -> list[str]:
+    """Collect Specialization / Professional Certificate URLs from My Learning main content (excluding upsells)."""
+    if hasattr(page, "evaluate"):
+        try:
+            raw_hrefs = page.evaluate(
+                r"""() => {
+                    const main = document.querySelector('main, [role="main"]');
+                    if (!main) return null;
+                    const excludeSel = [
+                        'nav', 'header', 'footer', 'aside',
+                        "[data-testid*='recommend' i]", "[class*='recommend' i]", "[aria-label*='Recommended' i]",
+                        "[data-testid*='promo' i]", "[class*='promo' i]",
+                        "[class*='upsell' i]", "[data-testid*='upsell' i]"
+                    ].join(', ');
+                    const badHeadingRe = /\brecommended\b|\byou might (?:also )?like\b|\btop picks\b/i;
+                    const out = [];
+                    for (const a of main.querySelectorAll(
+                        "a[href*='/specializations/'], a[href*='/professional-certificates/']"
+                    )) {
+                        if (a.closest(excludeSel)) continue;
+                        const sec = a.closest('section, [role="region"]');
+                        if (sec) {
+                            const h = sec.querySelector('h2, h3');
+                            if (h && badHeadingRe.test(h.innerText || '')) continue;
+                        }
+                        out.push(a.getAttribute('href') || '');
+                    }
+                    return out;
+                }"""
+            )
+            if isinstance(raw_hrefs, list):
+                specs: list[str] = []
+                seen: set[str] = set()
+                for href in raw_hrefs:
+                    if not isinstance(href, str):
+                        continue
+                    full_url = _canonical_spec_url(href)
+                    if full_url and full_url.lower() not in seen:
+                        seen.add(full_url.lower())
+                        specs.append(full_url)
+                return specs
+        except Exception:
+            pass
+    return discover_page_specializations(page)
+
+
+def _wait_for_my_learning_page_transition(
+    page: Page, prev_sig: tuple[str, ...], max_steps: int = 22
+) -> bool:
+    """Wait until My Learning renders a new page's course/specialization cards after pagination."""
+    if not hasattr(page, "evaluate"):
+        return False
+    for _ in range(max_steps):
+        page.wait_for_timeout(400)
+        try:
+            busy = page.evaluate(
+                r"""() => Boolean(
+                    document.querySelector(
+                        "main [aria-busy='true'], [role='main'] [aria-busy='true'], " +
+                        "main [data-testid*='skeleton' i], main [class*='skeleton' i]"
+                    )
+                )"""
+            )
+        except Exception:
+            busy = False
+        cur_sig = _my_learning_page_signature(page)
+        if cur_sig and cur_sig != prev_sig and not busy:
+            page.wait_for_timeout(250)
+            return True
+    cur_sig = _my_learning_page_signature(page)
+    return bool(cur_sig and cur_sig != prev_sig)
+
+
+def _advance_my_learning_next_page(
+    page: Page,
+    current_page_num: int,
+    prev_sig: tuple[str, ...],
+    tab_name: str,
+    portal_prefix: str,
+) -> bool:
+    """Click the next page / '>' chevron on Coursera My Learning (with &page=N URL fallback)."""
+    if not hasattr(page, "evaluate"):
+        return False
+    next_page_num = current_page_num + 1
+    js = r"""(args) => {
+        const curNum = Number(args.curNum || 1);
+        const nextNum = Number(args.nextNum || 2);
+        window.scrollTo(0, document.body.scrollHeight);
+
+        const isVisible = (el) => Boolean(el && (el.offsetParent !== null || el.getClientRects().length > 0));
+        const isDisabled = (el) => Boolean(
+            !el ||
+            el.disabled ||
+            el.getAttribute('aria-disabled') === 'true' ||
+            el.getAttribute('data-disabled') === 'true' ||
+            /\bdisabled\b/i.test(el.className || '')
+        );
+        const badContextSel = [
+            'aside',
+            "[class*='carousel' i]",
+            "[data-testid*='carousel' i]",
+            "[aria-roledescription*='carousel' i]",
+            "[class*='calendar' i]",
+            "[data-testid*='calendar' i]"
+        ].join(', ');
+        const badAriaRe = /\b(?:slide|carousel|item|lesson|video|module|course|month|week|goal)\b/i;
+
+        // Locate pagination container(s): explicit pagination nav/testid/class, or row near "Results per page"
+        const containers = [];
+        const addContainer = (c) => { if (c && !containers.includes(c)) containers.push(c); };
+        for (const c of document.querySelectorAll(
+            "nav[aria-label*='pagination' i], [role='navigation'][aria-label*='pagination' i], " +
+            "[data-testid*='pagination' i], [class*='pagination' i], [class*='Pagination']"
+        )) {
+            if (!c.closest(badContextSel) && isVisible(c)) addContainer(c);
+        }
+        for (const node of document.querySelectorAll('main span, main div, main label, main p, [role="main"] span, [role="main"] div')) {
+            const t = (node.textContent || '').trim();
+            if (/^results\s+per\s+page\b/i.test(t) && t.length < 40) {
+                let p = node.parentElement;
+                for (let i = 0; i < 5 && p; i++) {
+                    if (p.querySelectorAll('button, a').length >= 3) {
+                        addContainer(p);
+                        break;
+                    }
+                    p = p.parentElement;
+                }
+            }
+        }
+        // Fallback: detect bottom numeric page-button bar (1, 2, 3...) inside main with <= 15 numeric buttons
+        const mainRoot = document.querySelector('main, [role="main"]') || document.body;
+        if (containers.length === 0 && mainRoot) {
+            const oneBtns = Array.from(mainRoot.querySelectorAll('button, a')).filter(
+                (el) => !el.closest(badContextSel) && isVisible(el) && (el.innerText || el.textContent || '').trim() === '1'
+            );
+            for (const b1 of oneBtns) {
+                let p = b1.parentElement;
+                for (let i = 0; i < 4 && p && p !== mainRoot; i++) {
+                    const nums = Array.from(p.querySelectorAll('button, a'))
+                        .map((x) => (x.innerText || x.textContent || '').trim())
+                        .filter((s) => /^\d{1,3}$/.test(s))
+                        .map(Number);
+                    if (nums.includes(1) && nums.includes(2) && nums.length <= 15) {
+                        addContainer(p);
+                        break;
+                    }
+                    p = p.parentElement;
+                }
+            }
+        }
+
+        let maxPage = 0;
+        for (const c of containers) {
+            const controls = Array.from(c.querySelectorAll('button, a, [role="button"]')).filter(isVisible);
+            const numControls = [];
+            for (const el of controls) {
+                const txt = (el.innerText || el.textContent || '').trim();
+                const aria = (el.getAttribute('aria-label') || '').trim();
+                let n = /^\d{1,3}$/.test(txt) ? Number(txt) : 0;
+                if (!n) {
+                    const m = /^(?:go\s+to\s+)?page\s+(\d{1,3})\b/i.exec(aria);
+                    if (m) n = Number(m[1]);
+                }
+                if (n > 0 && n <= 200) {
+                    if (n > maxPage) maxPage = n;
+                    numControls.push({ el, n });
+                }
+            }
+            // 1. Exact button for nextPageNum (e.g. "2", "3", "4")
+            const exact = numControls.find((item) => item.n === nextNum && !isDisabled(item.el));
+            if (exact) {
+                exact.el.scrollIntoView({ block: 'center' });
+                exact.el.click();
+                return { clicked: true, via: 'page_num', maxPage };
+            }
+            // 2. Explicit Next / Next Page button inside pagination container
+            for (const el of controls) {
+                if (isDisabled(el)) continue;
+                const aria = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '');
+                const tid = (el.getAttribute('data-testid') || '') + ' ' + (el.getAttribute('data-e2e') || '');
+                const txt = (el.innerText || el.textContent || '').trim();
+                if (badAriaRe.test(aria)) continue;
+                if (
+                    /\bnext(?:\s+page)?\b|^go\s+to\s+next\s+page$/i.test(aria.trim()) ||
+                    /pagination[-_]?next|next[-_]?page/i.test(tid) ||
+                    /^next(?:\s*[>›»])?$/i.test(txt) ||
+                    txt === '>' || txt === '›' || txt === '»'
+                ) {
+                    el.scrollIntoView({ block: 'center' });
+                    el.click();
+                    return { clicked: true, via: 'next_btn', maxPage };
+                }
+            }
+            // 3. Icon-only trailing '>' chevron button right after the last page-number button
+            if (numControls.length > 0 && (maxPage === 0 || curNum < maxPage)) {
+                const lastNumEl = numControls[numControls.length - 1].el;
+                const lastIdx = controls.indexOf(lastNumEl);
+                if (lastIdx >= 0 && lastIdx + 1 < controls.length) {
+                    const trailing = controls[lastIdx + 1];
+                    const tAria = (trailing.getAttribute('aria-label') || '').toLowerCase();
+                    if (!isDisabled(trailing) && !/prev|first|back/.test(tAria) && !badAriaRe.test(tAria)) {
+                        trailing.scrollIntoView({ block: 'center' });
+                        trailing.click();
+                        return { clicked: true, via: 'trailing_chevron', maxPage };
+                    }
+                }
+            }
+        }
+
+        // Global fallback for explicit "Next Page" / "Go to next page" aria-label anywhere in main
+        if (mainRoot) {
+            for (const el of mainRoot.querySelectorAll('button, a, [role="button"]')) {
+                if (el.closest(badContextSel) || !isVisible(el) || isDisabled(el)) continue;
+                const aria = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).trim();
+                if (/\bnext\s+page\b|^go\s+to\s+next\s+page$/i.test(aria)) {
+                    el.scrollIntoView({ block: 'center' });
+                    el.click();
+                    return { clicked: true, via: 'global_next_page', maxPage };
+                }
+            }
+        }
+        return { clicked: false, via: 'none', maxPage };
+    }"""
+    try:
+        res = page.evaluate(js, {"curNum": current_page_num, "nextNum": next_page_num})
+    except Exception:
+        return False
+    if not isinstance(res, dict):
+        return False
+
+    clicked = bool(res.get("clicked"))
+    max_page = int(res.get("maxPage") or 0)
+    if clicked and _wait_for_my_learning_page_transition(page, prev_sig):
+        return True
+
+    # URL &page=N fallback if pagination numbers confirm more pages exist
+    if max_page >= next_page_num and hasattr(page, "goto"):
+        active_prefix = _extract_portal_prefix(getattr(page, "url", "") or "") or portal_prefix
+        target_url = (
+            f"https://www.coursera.org{active_prefix}/my-learning"
+            f"?myLearningTab={tab_name}&page={next_page_num}"
+        )
+        try:
+            page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+            if hasattr(page, "locator"):
+                try:
+                    page.locator(MY_LEARNING_CARD_LINK_SELECTOR).first.wait_for(
+                        state="attached", timeout=12000
+                    )
+                except Exception:
+                    pass
+            cur_sig = _my_learning_page_signature(page)
+            if cur_sig and cur_sig != prev_sig:
+                return True
+        except Exception:
+            return False
+    return False
+
+
+def collect_completed_tab_courses(page: Page, max_pages: int = 25) -> list[DiscoveredCourse]:
+    """Read Coursera My Learning COMPLETED tab across all pages so finished courses get cached in SQLite."""
     if not hasattr(page, "evaluate") or not hasattr(page, "goto"):
         return []
     cur_url = getattr(page, "url", "") or ""
@@ -457,41 +804,62 @@ def collect_completed_tab_courses(page: Page) -> list[DiscoveredCourse]:
             page.locator(COURSE_LINK_SELECTOR).first.wait_for(state="attached", timeout=8000)
         except Exception:
             return []
-        entries = page.evaluate(
-            r"""() => {
-                const root = document.querySelector('main, [role="main"]') || document.body;
-                const out = [];
-                for (const a of root.querySelectorAll("a[href*='/learn/']")) {
-                    const box = a.closest('section, aside, [data-testid], [aria-label]');
-                    if (box && /recommend|suggested|for you|explore|popular|trending/i.test(
-                        (box.getAttribute('data-testid') || '') + ' ' + (box.getAttribute('aria-label') || '')
-                    )) continue;
-                    out.push([a.getAttribute('href') || '', (a.innerText || '').trim(), a.getAttribute('aria-label') || '']);
-                }
-                return out;
-            }"""
-        )
     except Exception:
         return []
-    if not isinstance(entries, list):
-        return []
+
     done_courses: list[DiscoveredCourse] = []
     seen: set[str] = set()
-    for item in entries:
-        if not isinstance(item, (list, tuple)) or len(item) < 3:
-            continue
-        href = str(item[0] or "")
-        text = str(item[1] or item[2] or "").strip()
-        slug = _extract_course_slug(href)
-        if not slug or slug.lower() in seen:
-            continue
-        course_home = _build_course_home_url(href, fallback_prefix=portal_prefix)
-        if not course_home:
-            continue
-        seen.add(slug.lower())
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip() and ln.strip().lower() != "completed"]
-        title = lines[0] if lines else slug
-        done_courses.append(DiscoveredCourse(title=title, url=course_home, is_completed=True))
+    visited_sigs: set[tuple[str, ...]] = set()
+    active_prefix = _extract_portal_prefix(getattr(page, "url", "") or "") or portal_prefix
+
+    for page_num in range(1, max(1, max_pages) + 1):
+        _expand_my_learning_page_cards(page)
+        cur_sig = _my_learning_page_signature(page)
+        if page_num > 1 and cur_sig and cur_sig in visited_sigs:
+            break
+        if cur_sig:
+            visited_sigs.add(cur_sig)
+        try:
+            entries = page.evaluate(
+                r"""() => {
+                    const root = document.querySelector('main, [role="main"]') || document.body;
+                    const out = [];
+                    for (const a of root.querySelectorAll("a[href*='/learn/']")) {
+                        const box = a.closest('section, aside, [data-testid], [aria-label]');
+                        if (box && /recommend|suggested|for you|explore|popular|trending/i.test(
+                            (box.getAttribute('data-testid') || '') + ' ' + (box.getAttribute('aria-label') || '')
+                        )) continue;
+                        out.push([a.getAttribute('href') || '', (a.innerText || '').trim(), a.getAttribute('aria-label') || '']);
+                    }
+                    return out;
+                }"""
+            )
+        except Exception:
+            entries = []
+        if isinstance(entries, list):
+            for item in entries:
+                if not isinstance(item, (list, tuple)) or len(item) < 3:
+                    continue
+                href = str(item[0] or "")
+                text = str(item[1] or item[2] or "").strip()
+                slug = _extract_course_slug(href)
+                if not slug or slug.lower() in seen:
+                    continue
+                course_home = _build_course_home_url(href, fallback_prefix=active_prefix)
+                if not course_home:
+                    continue
+                seen.add(slug.lower())
+                lines = [
+                    ln.strip()
+                    for ln in text.splitlines()
+                    if ln.strip() and ln.strip().lower() != "completed"
+                ]
+                title = lines[0] if lines else slug
+                done_courses.append(DiscoveredCourse(title=title, url=course_home, is_completed=True))
+        if not _advance_my_learning_next_page(
+            page, page_num, cur_sig, "COMPLETED", active_prefix
+        ):
+            break
     return done_courses
 
 
@@ -509,15 +877,17 @@ def _wait_for_module_icons(page: Page, max_ms: int = 1200) -> None:
         page.wait_for_timeout(200)
 
 
-def discover_enrolled_courses(page: Page) -> list[DiscoveredCourse]:
-    """Discover in-progress enrolled courses from Coursera My Learning (consumer & enterprise/HEC portals)."""
+def discover_enrolled_courses(page: Page, max_pages: int = 30) -> list[DiscoveredCourse]:
+    """Discover in-progress enrolled courses across all paginated My Learning pages (consumer & HEC/org portals)."""
     cur_url = getattr(page, "url", "") or ""
     cur_url_lower = cur_url.lower()
     portal_prefix = _extract_portal_prefix(cur_url)
+    has_non_first_page = bool(re.search(r"(?:^|[?&])page=(?!1(?:&|$))\d+", cur_url_lower))
     on_portal_in_progress = (
         bool(portal_prefix)
         and "my-learning" in cur_url_lower
         and "completed" not in cur_url_lower
+        and not has_non_first_page
     )
     if not (on_portal_in_progress and "mylearningtab=in_progress" in cur_url_lower):
         page.goto(
@@ -551,145 +921,145 @@ def discover_enrolled_courses(page: Page) -> list[DiscoveredCourse]:
                     found_links = True
                 except Exception:
                     pass
+        if not found_links and hasattr(page, "evaluate"):
+            try:
+                if _collect_main_page_specializations(page):
+                    found_links = True
+            except Exception:
+                pass
     if not found_links:
+        _remember_my_learning_specs(page, [])
         return []
 
-    # Expand paginated "Show more" / lazy-loaded course cards in My Learning
-    if hasattr(page, "evaluate"):
-        for _ in range(6):
-            try:
-                clicked = page.evaluate(
-                    r"""() => {
-                        window.scrollTo(0, document.body.scrollHeight);
-                        const btns = Array.from(document.querySelectorAll('button'));
-                        for (const b of btns) {
-                            const txt = (b.innerText || '').trim().toLowerCase();
-                            if (
-                                b.offsetParent !== null &&
-                                !b.disabled &&
-                                (/^show\s+(\d+\s+)?more\b/i.test(txt) ||
-                                 /^load\s+(\d+\s+)?more\b/i.test(txt) ||
-                                 /^see\s+more\b/i.test(txt))
-                            ) {
-                                b.click();
-                                return true;
-                            }
-                        }
-                        return false;
-                    }"""
-                )
-                if clicked is not True:
-                    break
-                page.wait_for_timeout(1200)
-            except Exception:
-                break
-
     portal_prefix = _extract_portal_prefix(getattr(page, "url", "") or "") or portal_prefix
-    completed_slugs = _collect_my_learning_completed_slugs(page)
     courses: list[DiscoveredCourse] = []
     seen_urls: set[str] = set()
+    all_specs: list[str] = []
+    seen_specs: set[str] = set()
+    visited_sigs: set[tuple[str, ...]] = set()
 
-    link_entries: list[tuple[str, str, str]] | None = None
-    if hasattr(page, "evaluate"):
-        try:
-            has_main = page.evaluate(
-                "() => Boolean(document.querySelector('main, [role=\"main\"]'))"
-            )
-            if has_main is True:
+    for page_num in range(1, max(1, max_pages) + 1):
+        _expand_my_learning_page_cards(page)
+        cur_sig = _my_learning_page_signature(page)
+        if page_num > 1 and cur_sig and cur_sig in visited_sigs:
+            break
+        if cur_sig:
+            visited_sigs.add(cur_sig)
+
+        completed_slugs = _collect_my_learning_completed_slugs(page)
+        for spec_url in _collect_main_page_specializations(page):
+            if spec_url.lower() not in seen_specs:
+                seen_specs.add(spec_url.lower())
+                all_specs.append(spec_url)
+
+        link_entries: list[tuple[str, str, str]] | None = None
+        if hasattr(page, "evaluate"):
+            try:
+                has_main = page.evaluate(
+                    "() => Boolean(document.querySelector('main, [role=\"main\"]'))"
+                )
+                if has_main is True:
+                    try:
+                        page.locator(MY_LEARNING_MAIN_COURSE_LINK_SELECTOR).first.wait_for(
+                            state="attached", timeout=4000
+                        )
+                    except Exception:
+                        pass
+                    raw_entries = page.evaluate(
+                        r"""() => {
+                            const main = document.querySelector('main, [role="main"]');
+                            if (!main) return null;
+                            const excludeSel = [
+                                'nav', 'header', 'footer', 'aside',
+                                "[data-testid*='recommend' i]",
+                                "[class*='recommend' i]",
+                                "[aria-label*='Recommended' i]",
+                                "[data-testid*='promo' i]",
+                                "[class*='promo' i]",
+                                "[class*='upsell' i]",
+                                "[data-testid*='upsell' i]",
+                                "[class*='carousel' i]",
+                                "[data-testid*='carousel' i]"
+                            ].join(', ');
+                            const badHeadingRe = /\brecommended\b|\byou might (?:also )?like\b|\btop picks\b/i;
+                            const out = [];
+                            for (const a of main.querySelectorAll("a[href*='/learn/']")) {
+                                if (a.closest(excludeSel)) continue;
+                                const sec = a.closest('section, [role="region"]');
+                                if (sec) {
+                                    const h = sec.querySelector('h2, h3');
+                                    if (h && badHeadingRe.test(h.innerText || '')) continue;
+                                }
+                                out.push({
+                                    href: a.getAttribute('href') || '',
+                                    text: a.innerText || '',
+                                    aria: a.getAttribute('aria-label') || '',
+                                });
+                            }
+                            return out;
+                        }"""
+                    )
+                    if isinstance(raw_entries, list):
+                        link_entries = [
+                            (
+                                str(item.get("href") or ""),
+                                str(item.get("text") or ""),
+                                str(item.get("aria") or ""),
+                            )
+                            for item in raw_entries
+                            if isinstance(item, dict)
+                        ]
+            except Exception:
+                link_entries = None
+
+        if link_entries is None:
+            link_entries = []
+            current_course_links = page.locator(COURSE_LINK_SELECTOR) if page_num > 1 else course_links
+            for link in current_course_links.all():
                 try:
-                    page.locator(MY_LEARNING_MAIN_COURSE_LINK_SELECTOR).first.wait_for(
-                        state="attached", timeout=4000
+                    link_entries.append(
+                        (
+                            link.get_attribute("href") or "",
+                            link.inner_text() or "",
+                            link.get_attribute("aria-label") or "",
+                        )
                     )
                 except Exception:
-                    pass
-                raw_entries = page.evaluate(
-                    r"""() => {
-                        const main = document.querySelector('main, [role="main"]');
-                        if (!main) return null;
-                        const excludeSel = [
-                            'nav', 'header', 'footer',
-                            "[data-testid*='recommend' i]",
-                            "[class*='recommend' i]",
-                            "[aria-label*='Recommended' i]",
-                            "[data-testid*='promo' i]",
-                            "[class*='promo' i]",
-                            "[class*='upsell' i]",
-                            "[data-testid*='upsell' i]",
-                            "[class*='carousel' i]",
-                            "[data-testid*='carousel' i]"
-                        ].join(', ');
-                        const badHeadingRe = /\brecommended\b|\byou might (?:also )?like\b|\btop picks\b/i;
-                        const out = [];
-                        for (const a of main.querySelectorAll("a[href*='/learn/']")) {
-                            if (a.closest(excludeSel)) continue;
-                            const sec = a.closest('section, [role="region"]');
-                            if (sec) {
-                                const h = sec.querySelector('h2, h3');
-                                if (h && badHeadingRe.test(h.innerText || '')) continue;
-                            }
-                            out.push({
-                                href: a.getAttribute('href') || '',
-                                text: a.innerText || '',
-                                aria: a.getAttribute('aria-label') || '',
-                            });
-                        }
-                        return out;
-                    }"""
-                )
-                if isinstance(raw_entries, list):
-                    link_entries = [
-                        (
-                            str(item.get("href") or ""),
-                            str(item.get("text") or ""),
-                            str(item.get("aria") or ""),
-                        )
-                        for item in raw_entries
-                        if isinstance(item, dict)
-                    ]
-        except Exception:
-            link_entries = None
+                    continue
 
-    if link_entries is None:
-        link_entries = []
-        for link in course_links.all():
+        for raw_href, raw_text, raw_aria in link_entries:
             try:
-                link_entries.append(
-                    (
-                        link.get_attribute("href") or "",
-                        link.inner_text() or "",
-                        link.get_attribute("aria-label") or "",
+                href = raw_href or ""
+                text = (raw_text or raw_aria or "").strip()
+                if not href or not text or len(text) < 3:
+                    continue
+                slug = _extract_course_slug(href)
+                if not slug:
+                    continue
+                course_home = _build_course_home_url(href, fallback_prefix=portal_prefix)
+                if not course_home:
+                    continue
+                if slug.lower() in seen_urls:
+                    continue
+                seen_urls.add(slug.lower())
+                lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+                title = lines[0] if lines else text
+                courses.append(
+                    DiscoveredCourse(
+                        title=title,
+                        url=course_home,
+                        is_completed=slug.lower() in completed_slugs,
                     )
                 )
             except Exception:
                 continue
 
-    for raw_href, raw_text, raw_aria in link_entries:
-        try:
-            href = raw_href or ""
-            text = (raw_text or raw_aria or "").strip()
-            if not href or not text or len(text) < 3:
-                continue
-            slug = _extract_course_slug(href)
-            if not slug:
-                continue
-            course_home = _build_course_home_url(href, fallback_prefix=portal_prefix)
-            if not course_home:
-                continue
-            if slug.lower() in seen_urls:
-                continue
-            seen_urls.add(slug.lower())
-            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-            title = lines[0] if lines else text
-            courses.append(
-                DiscoveredCourse(
-                    title=title,
-                    url=course_home,
-                    is_completed=slug.lower() in completed_slugs,
-                )
-            )
-        except Exception:
-            continue
+        if not _advance_my_learning_next_page(
+            page, page_num, cur_sig, "IN_PROGRESS", portal_prefix
+        ):
+            break
 
+    _remember_my_learning_specs(page, all_specs)
     return courses
 
 
@@ -733,8 +1103,19 @@ def discover_page_specializations(page: Page) -> list[str]:
 
 
 def discover_my_learning_specializations(page: Page) -> list[str]:
-    """Discover Specialization / Professional Certificate links currently listed on My Learning."""
-    return discover_page_specializations(page)
+    """Discover Specialization / Professional Certificate links across all scanned My Learning pages."""
+    cached = _LAST_MY_LEARNING_SPECS.get(id(page))
+    cur_url = (getattr(page, "url", "") or "").lower()
+    if cached is not None:
+        merged = list(cached)
+        seen = {u.lower() for u in merged}
+        if "mylearningtab=completed" not in cur_url:
+            for u in _collect_main_page_specializations(page):
+                if u.lower() not in seen:
+                    seen.add(u.lower())
+                    merged.append(u)
+        return merged
+    return _collect_main_page_specializations(page)
 
 
 def discover_specialization_courses(page: Page, spec_url: str) -> list[DiscoveredCourse]:

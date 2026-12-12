@@ -466,11 +466,11 @@ class CourseraAutonomousAgent(
                         for c in enrolled_courses
                         if getattr(c, "is_completed", False)
                     }
-                    completed_slugs.update(self._precache_completed_tab_courses(page))
                     try:
                         spec_urls = discover_my_learning_specializations(page)
                     except Exception:
                         spec_urls = []
+                    completed_slugs.update(self._precache_completed_tab_courses(page))
                     for spec_url in spec_urls:
                         for spec_course in self._collect_cached_or_live_spec_courses(page, spec_url):
                             sib_slug = (_extract_course_slug(spec_course.url) or spec_course.url).lower()

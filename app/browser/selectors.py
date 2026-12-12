@@ -22,6 +22,17 @@ MODULE_CONTENT_WAIT_SELECTOR = (
 )
 COURSE_LINK_SELECTOR = "a[href*='/learn/']"
 MY_LEARNING_MAIN_COURSE_LINK_SELECTOR = "main a[href*='/learn/'], [role='main'] a[href*='/learn/']"
+MY_LEARNING_CARD_LINK_SELECTOR = (
+    "a[href*='/learn/'], a[href*='/specializations/'], a[href*='/professional-certificates/']"
+)
+MY_LEARNING_NEXT_PAGE_SELECTOR = (
+    "nav[aria-label*='pagination' i] button[aria-label*='next' i]:visible, "
+    "nav[aria-label*='pagination' i] a[aria-label*='next' i]:visible, "
+    "[data-testid*='pagination' i] button[aria-label*='next' i]:visible, "
+    "button[aria-label='Next Page' i]:visible, "
+    "button[aria-label='Go to next page' i]:visible, "
+    "a[aria-label='Next Page' i]:visible"
+)
 MODULE_WEEK_LINK_SELECTOR = "a[href*='/home/module/'], a[href*='/home/week/']"
 LECTURE_LINK_SELECTOR = "a[href*='/lecture/']"
 ENROLLED_CONTENT_LINK_SELECTOR = "a[href*='/lecture/'], a[href*='/supplement/']"
